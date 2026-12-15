@@ -51,6 +51,9 @@ Training and most downstream commands expect an expression matrix in `features x
 - rows are features such as genes, transcripts, or proteins
 - columns are sample IDs
 - the first column is the feature index when using CSV/TSV
+- values are log-scale normalised expression, `log2(normalised counts + 1)`, for example counts divided by median-of-ratios size factors (the scale `bsvae-simulate` writes)
+
+Do not standardise features yourself. `--normalize-input` z-scores each feature profile inside the model, and eigengenes and kME are computed on standardised profiles internally. The transcript-level steps (gene coherence, the isoform-specific scan, `target-genes`) undo the `log2(x + 1)` transform to sum isoforms into their gene, so they need the log-scale matrix: a z-scored matrix gives wrong gene totals and residuals without raising an error. To remove technical covariates, use `regress-covariates`, which keeps each feature's mean so the matrix stays on the log scale.
 
 Supported loaders:
 
@@ -83,21 +86,23 @@ At transcript level, `extract-modules` returns two independent outputs: coherent
 | `regress-covariates` | remove batch and other known covariates before training |
 | `export-latents`, `latent-analysis` | latent arrays, clustering and embeddings |
 
-Flags worth knowing at transcript level: `--tx2gene`, `--covariates`, `--loo-eigengene {approx,exact,off}`, `--max-target-corr`, `--samples` / `--exclude-samples` (train fold models for cross-fitting), `--aggregate-to-gene`, and `--amp` on `bsvae-train` for mixed precision. See the [CLI reference](https://bsvae.readthedocs.io/en/latest/cli.html) for every flag and default.
+Flags worth knowing at transcript level: `--tx2gene`, `--covariates`, `--loo-eigengene {approx,exact,off}`, `--max-target-corr`, `--samples` / `--exclude-samples` (train fold models for cross-fitting), `--aggregate-to-gene`, and `--amp` on `bsvae-train` for mixed precision. `--covariates` means two different things: on `extract-modules` and `isoform-specific` it regresses technical covariates out of the residuals and eigengenes, while on `target-genes` it only supplies the `--condition` column for the case/control test, so give `target-genes` a matrix already adjusted with `regress-covariates`. See the [CLI reference](https://bsvae.readthedocs.io/en/latest/cli.html) for every flag and default.
 
 ## Quickstart
 
-Train a small model:
+Train a model with the settings the benchmark study validated (`bsvae.benchmark.runners.BSVAE_DEFAULTS`, also used for its real-data analysis):
 
 ```bash
-bsvae-train pilot_run \
+bsvae-train study1 \
   --dataset data/expression.csv \
-  --epochs 50 \
-  --n-modules 12 \
-  --latent-dim 16
+  --n-modules 36 \
+  --epochs 150 --warmup-epochs 30 --hidden-dims "[256,128]" \
+  --beta 2.0 --normalize-input
 ```
 
-Recommended production flow: train with a generous number of GMM components, about three times the number of modules you expect (at least 20), and let `extract-modules` merge components whose eigengenes correlate (see [Choosing K](https://bsvae.readthedocs.io/en/latest/hyperparameters.html#choosing-k)). `bsvae-sweep-k` is an optional check of that component count by held-out ELBO and, with `--stability-reps`, by seed stability; it retrains the selected model so the steps below can start from it.
+The five flags after `--n-modules` change `bsvae-train` defaults that differ from the benchmarked configuration: `--epochs` 100, `--warmup-epochs` 20, `--hidden-dims` `[512,256,128]`, `--beta` 1.0 and no input normalisation. The benchmark's other settings are the defaults: latent dimension 32, batch size 128, learning rate 5e-4, the entropy balance loss at strength 0.1 and separation strength 0.1. See [Hyperparameters](https://bsvae.readthedocs.io/en/latest/hyperparameters.html).
+
+Recommended production flow: train with a generous number of GMM components, about three times the number of modules you expect (at least 20; `--n-modules 36` above is three times an expected 12), and let `extract-modules` merge components whose eigengenes correlate (see [Choosing K](https://bsvae.readthedocs.io/en/latest/hyperparameters.html#choosing-k)). `bsvae-sweep-k` is an optional check of that component count by held-out ELBO and, with `--stability-reps`, by seed stability; it retrains the selected model so the steps below can start from it.
 
 ```bash
 bsvae-sweep-k sweep1 \
@@ -105,10 +110,12 @@ bsvae-sweep-k sweep1 \
   --k-grid 8,12,16,24,32 \
   --sweep-epochs 60 \
   --stability-reps 5 \
-  --val-frac 0.1
+  --val-frac 0.1 \
+  --final-epochs 150 --warmup-epochs 30 --hidden-dims "[256,128]" \
+  --beta 2.0 --normalize-input
 ```
 
-This writes sweep outputs under `results/sweep1/sweep_k/` and retrains the selected model under `results/sweep1/final_k<K>/`.
+This writes sweep outputs under `results/sweep1/sweep_k/` and retrains the selected model under `results/sweep1/final_k<K>/`. `--final-epochs` defaults to `--sweep-epochs`, so set it to train the final model for the full 150 epochs.
 
 Extract module assignments from the final model (post-processing adds a grey class, a minimum module size and eigengene merging):
 
@@ -177,10 +184,12 @@ bsvae-simulate init-config --output iso.json --isoform      # edit n_genes, n_mo
 bsvae-simulate generate-grid --config iso.json --outdir sim --reps 1 --base-seed 13
 SCEN=$(ls -d sim/scenarios/*/rep_000 | head -1)
 
-# 2. choose K, then retrain the selected model (transcript-to-gene map enables the hierarchical loss)
+# 2. choose K, then retrain the selected model with the benchmarked settings
+#    (with --tx2gene the held-out split keeps each gene's isoforms together)
 bsvae-sweep-k iso1 --dataset $SCEN/expr/features_x_samples.tsv.gz \
   --k-grid 12,18,24 --sweep-epochs 60 --stability-reps 2 --val-frac 0.1 \
-  --tx2gene $SCEN/truth/tx2gene.tsv --hier-strength 0.2 --isoform-stratified
+  --final-epochs 150 --warmup-epochs 30 --hidden-dims "[256,128]" --beta 2.0 --normalize-input \
+  --tx2gene $SCEN/truth/tx2gene.tsv
 
 # 3. two outputs: gene-coherent modules and the isoform-specific residual scan
 bsvae-networks extract-modules --model-path results/iso1/final_k<K> \
@@ -189,6 +198,8 @@ bsvae-networks extract-modules --model-path results/iso1/final_k<K> \
   --loo-eigengene approx --max-target-corr 0.4 --soft-eigengenes \
   --output-dir results/iso1/modules
 ```
+
+The hierarchical gene-to-isoform loss (`--hier-strength`, with `--isoform-stratified`) is optional and left off here. In the benchmark study, `bsvae_hier` (`--hier-strength 0.05`) recovered the transcript-level modules less well than plain `bsvae` (ARI 0.73 against 0.78); if you use it, keep the strength near 0.05 (see [Hyperparameters](https://bsvae.readthedocs.io/en/latest/hyperparameters.html)).
 
 `results/iso1/modules/` now holds `modules.csv` (gene-coherent assignments, grey is `-1`), `modules_raw.csv`, `gene_coherence.csv`, `isoform_specific.csv`, `eigengenes.csv`, `kME.csv` and `gamma.npz`. Score the modules against the simulator's truth:
 
@@ -214,11 +225,12 @@ bsvae-networks isoform-specific --dataset $SCEN/expr/features_x_samples.tsv.gz \
   --max-target-corr 0.4 --output results/iso1/isoform_specific_crossfit.tsv
 ```
 
-Then test candidate genes against the same modules, and pool several cohorts:
+Then test candidate genes against the same modules, and pool several cohorts. `target-genes` does not adjust for technical covariates, so give it a matrix already adjusted with `regress-covariates`; `--max-target-corr 0.4` excludes target modules that are split components of the gene's own module, as in `isoform-specific`:
 
 ```bash
 bsvae-networks target-genes --dataset data/transcripts.tsv.gz --tx2gene data/tx2gene.tsv \
-  --modules results/iso1/modules/modules.csv --genes candidates.txt --output-dir results/iso1/targets
+  --modules results/iso1/modules/modules.csv --genes candidates.txt --max-target-corr 0.4 \
+  --output-dir results/iso1/targets
 
 bsvae-networks target-genes-combine \
   --inputs DLPFC=results/dlpfc/targets/target_isoforms.tsv HIPP=results/hipp/targets/target_isoforms.tsv \
@@ -232,14 +244,14 @@ bsvae-networks target-genes-combine \
 - `model.pt`
 - `specs.json`
 - `train_losses.csv`
-- `model-<epoch>.pt` checkpoints when `--checkpoint-every` is greater than zero
+- `model-<epoch>.pt` checkpoints every `--checkpoint-every` epochs (default 10; `0` turns them off)
 
 `bsvae-sweep-k` writes:
 
 - `results/<name>/sweep_k/sweep_results.csv`
 - `results/<name>/sweep_k/sweep_summary.json`
 - `results/<name>/sweep_k/k<K>/rep_<rep>/...` per-sweep run outputs
-- `results/<name>/final_k<K>/...` for the final retrained model when `--train-final` is enabled
+- `results/<name>/final_k<K>/...` for the selected K retrained on all features, for `--final-epochs` epochs (on by default; `--no-train-final` skips it)
 
 ## Simulation and Benchmarking
 
@@ -263,7 +275,7 @@ bsvae-simulate generate-grid \
   --base-seed 13
 ```
 
-Validate the generated grid:
+`bsvae-simulate generate-scenario` writes a single scenario replicate from the same config. Validate the generated grid:
 
 ```bash
 bsvae-simulate validate-grid --grid-dir results/sim_pub_v1
@@ -271,10 +283,12 @@ bsvae-simulate validate-grid --grid-dir results/sim_pub_v1
 
 Each scenario replicate writes method-ready files under `results/sim_pub_v1/scenarios/<scenario_id>/rep_<rep>/`, including:
 
-- `expr/features_x_samples.tsv.gz`
+- `expr/features_x_samples.tsv.gz` (`log2(counts / size factor + 1)`, the matrix the methods read)
 - `expr/samples_x_features.tsv.gz`
+- `expr/counts_features_x_samples.tsv.gz` (raw counts)
+- `covariates.tsv.gz` (`sample_id`, `condition`, `batch`, `libsize`)
 - `truth/modules_hard.csv` (null features are `-1`)
-- `truth/tx2gene.tsv` and `truth/modules_gene.csv` for the transcript-level family (`bsvae-simulate init-config --isoform`)
+- `truth/tx2gene.tsv`, `truth/modules_gene.csv` and `truth/switch_table.tsv.gz` for the transcript-level family (`bsvae-simulate init-config --isoform`)
 - `method_inputs.json`
 
 Run BSVAE and WGCNA head-to-head on a grid and summarise grey-aware ARI/NMI, best-match Jaccard, and gene-level recovery:
@@ -285,17 +299,24 @@ bsvae-benchmark run --config iso.json --outdir results/bench --methods bsvae,wgc
 bsvae-benchmark summarize --results results/bench/results.tsv --by scenario_id,method
 ```
 
-`run` is resumable and can be split across a cluster with `--rep-ids` and `--scenario-ids`. Comparison methods are `bsvae_raw`, `bsvae_hier`, `bsvae_isoform`, `wgcna_raw`, `acorde`, `twn`, `usage_network`, `ica` and `nmf`. In the companion study (10 replicates, transcript-level scenarios, 150 samples), mean all-feature ARI was:
+`run` is resumable and can be split across a cluster with `--rep-ids` and `--scenario-ids`; `--method-timeout` (default 7,200 s) bounds the external acorde and TWN processes. By default the BSVAE methods train with `--over-cluster-factor` (default 3) times the planted module count (`--k-mode oracle`); `--k-mode elbo|stability` chooses K from the data instead, with one `bsvae-sweep-k` per dataset over `--k-grid`.
+
+Methods: `bsvae`, `bsvae_raw`, `bsvae_coherent`, `bsvae_hier`, `bsvae_consensus`, `bsvae_isoform`, `bsvae_regressed`, `bsvae_elbo_k`, `bsvae_stability_k`, `wgcna`, `wgcna_raw`, `wgcna_coherent`, `wgcna_signed`, `wgcna_unsigned`, `wgcna_regressed`, `wgcna_k<N>` (WGCNA's network cut into N clusters, for a resolution-matched comparison), `acorde`, `twn`, `usage_network`, `ica` and `nmf`; see [Benchmarking](https://bsvae.readthedocs.io/en/latest/benchmarking.html) for what each one is.
+
+In the companion study (24 transcript-level scenarios with 12 planted modules, 10 replicates, 150 samples), mean all-feature ARI was:
 
 | Method | ARI (all features) | Unassigned |
 | --- | --- | --- |
-| `bsvae` (gene coherence) | 0.78 | 10% |
+| `bsvae_stability_k` (K chosen by assignment stability) | 0.82 | 3% |
+| `bsvae` (planted K × 3, gene coherence) | 0.78 | 10% |
+| `wgcna_k12` (network cut into the planted 12 modules) | 0.77 | 0.3% |
 | `bsvae_raw` | 0.70 | 10% |
-| `wgcna` (gene coherence) | 0.65 | 0.3% |
+| `bsvae_elbo_k` (K chosen by held-out ELBO) | 0.65 | 22% |
+| `wgcna` (dynamic tree cut, gene coherence) | 0.65 | 0.3% |
 | `wgcna_raw` | 0.54 | 0.3% |
 | `acorde` | 0.44 | 35% |
 
-These are simulation results; see [Benchmarking](https://bsvae.readthedocs.io/en/latest/benchmarking.html) for the pipeline, output files, matched-coverage metrics and caveats, including that the residual-scan defaults were not validated in every simulated cell.
+`bsvae` and `wgcna_k12` are given the planted module count; `bsvae_stability_k`, `bsvae_elbo_k`, `wgcna` and `acorde` set their resolution from the data. BSVAE's lead over WGCNA is 0.13 ARI against the dynamic tree cut and 0.01 against WGCNA cut at the planted resolution. These are simulation results; see [Benchmarking](https://bsvae.readthedocs.io/en/latest/benchmarking.html) for the pipeline, output files, matched-coverage metrics and caveats, including that the residual-scan defaults were not validated in every simulated cell.
 
 ## Documentation
 

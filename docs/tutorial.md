@@ -9,6 +9,9 @@ BSVAE trains on feature profiles, not sample profiles. The main matrix must be `
 - rows are feature IDs
 - columns are sample IDs
 - CSV and TSV files use the first column as the row index
+- values are log-scale normalised expression, `log2(normalised counts + 1)`, for example counts divided by median-of-ratios size factors
+
+Do not standardise features before training. `--normalize-input` z-scores each feature profile inside the model, and the transcript-level steps (gene coherence, the isoform-specific scan, `target-genes`) undo the `log2(x + 1)` transform to sum isoforms into their gene, so they need the log-scale matrix.
 
 Supported formats:
 
@@ -46,8 +49,12 @@ bsvae-sweep-k sweep_prod \
   --k-grid 8,12,16,24,32 \
   --sweep-epochs 60 \
   --stability-reps 5 \
-  --val-frac 0.1
+  --val-frac 0.1 \
+  --final-epochs 150 --warmup-epochs 30 --hidden-dims "[256,128]" \
+  --beta 2.0 --normalize-input
 ```
+
+The last two lines are the training settings the benchmark study validated (see section 4). `--final-epochs` defaults to `--sweep-epochs`, so set it to train the final model for the full 150 epochs.
 
 Key outputs:
 
@@ -68,16 +75,17 @@ If you already know roughly how many modules to expect, train directly with `bsv
 ```bash
 bsvae-train study1 \
   --dataset data/expression.csv \
-  --epochs 120 \
   --n-modules 48 \
-  --latent-dim 32 \
-  --normalize-input
+  --epochs 150 --warmup-epochs 30 --hidden-dims "[256,128]" \
+  --beta 2.0 --normalize-input
 ```
+
+These are the settings the benchmark study validated (`bsvae.benchmark.runners.BSVAE_DEFAULTS`). The five flags after `--n-modules` change `bsvae-train` defaults that differ from them: `--epochs` 100, `--warmup-epochs` 20, `--hidden-dims` `[512,256,128]`, `--beta` 1.0 and no input normalisation. The rest of the benchmarked configuration is the defaults: latent dimension 32, batch size 128, learning rate 5e-4, the entropy balance loss at strength 0.1 and separation strength 0.1.
 
 Useful flags to review for production runs:
 
-- `--normalize-input` (recommended for log-CPM style data)
-- `--beta` (1–2 works well now that the KL is scaled per observed value)
+- `--normalize-input` (recommended for log-scale expression; on in the benchmarked configuration)
+- `--beta` (1–2 works well now that the KL is scaled per observed value; the benchmark used 2.0)
 - `--warmup-epochs`
 - `--transition-epochs`
 - `--bal-type` / `--bal-strength`
@@ -243,20 +251,20 @@ bsvae-networks regress-covariates --dataset data/expression.tsv.gz \
   --covariates data/samples.tsv --columns batch,sex,age --output data/residualized_expression.tsv.gz
 ```
 
-If you want covariate-adjusted isoform calls instead of a residualised input, keep the original matrix and pass `--covariates` to `extract-modules` (the two overlap, so you normally need only one).
+If you want covariate-adjusted isoform calls instead of a residualised input, keep the original matrix and pass `--covariates` to `extract-modules` and `isoform-specific` (the two overlap, so you normally need only one). `target-genes` has no covariate adjustment, so it needs the residualised matrix either way.
 
-**1. Select K and train the final model.** The grid is a comma list or a `start:end:step` range; the hierarchical loss with gene-grouped batches keeps isoforms of one gene together.
+**1. Select K and train the final model.** The grid is a comma list or a `start:end:step` range; with `--tx2gene` the held-out split keeps each gene's isoforms together. The training flags are the benchmarked configuration (section 4).
 
 ```bash
 bsvae-sweep-k transcripts_v1 \
   --dataset data/residualized_expression.tsv.gz \
-  --k-grid 16:64:8 --sweep-epochs 100 --stability-reps 3 --val-frac 0.1 --final-epochs 300 \
-  --latent-dim 32 --hidden-dims "[512,256,128]" --batch-size 128 --lr 5e-4 \
-  --tx2gene data/tx2gene.tsv --hier-strength 0.2 --isoform-stratified \
+  --k-grid 16:64:8 --sweep-epochs 100 --stability-reps 3 --val-frac 0.1 --final-epochs 150 \
+  --warmup-epochs 30 --latent-dim 32 --hidden-dims "[256,128]" --batch-size 128 --lr 5e-4 \
+  --beta 2.0 --normalize-input --tx2gene data/tx2gene.tsv \
   --checkpoint-every 25 --no-progress-bar
 ```
 
-The selected model is retrained under `results/transcripts_v1/final_k<K>/`.
+The selected model is retrained under `results/transcripts_v1/final_k<K>/`. The hierarchical gene-to-isoform loss (`--hier-strength` with `--isoform-stratified`) is optional and is not used here: in the benchmark study `bsvae_hier` (`--hier-strength 0.05`) recovered transcript-level modules less well than plain `bsvae` (ARI 0.73 against 0.78). If you use it, keep the strength near 0.05 ([Hyperparameters](hyperparameters.md)).
 
 **2. Modules, networks and latents from the final model.**
 
@@ -285,12 +293,12 @@ bsvae-networks isoform-specific --dataset $D --tx2gene data/tx2gene.tsv \
 
 The simulations show type-I error close to the nominal 0.05 with these settings, but for transcripts whose raw label is the tested module the p-value is still best read as a ranking; confirm calls on held-out samples or another region.
 
-**4. Candidate genes and several regions.** Run `target-genes` per region against its own modules, then pool with `target-genes-combine` (it corrects for donors shared between regions):
+**4. Candidate genes and several regions.** Run `target-genes` per region against its own modules, then pool with `target-genes-combine` (it corrects for donors shared between regions). `target-genes` does not adjust for technical covariates (its `--covariates` table only supplies the `--condition` column for the case/control test), so run it on the residualised matrix:
 
 ```bash
 bsvae-networks target-genes --dataset $D --tx2gene data/tx2gene.tsv \
   --modules $M/modules/modules.csv --bed gwas_loci.bed --annotation gencode.annotation.gtf.gz \
-  --rule window --window 500000 --output-dir results/region_a/targets
+  --rule window --window 500000 --max-target-corr 0.4 --output-dir results/region_a/targets
 
 bsvae-networks target-genes-combine \
   --inputs A=results/region_a/targets/target_isoforms.tsv B=results/region_b/targets/target_isoforms.tsv \
@@ -312,6 +320,7 @@ Then run steps 1 to 3 above with `--dataset $SCEN/expr/features_x_samples.tsv.gz
 ## 12. Common Problems
 
 - Data orientation is wrong: transpose sample-by-feature matrices before training.
+- Features were z-scored before training: pass `log2(normalised counts + 1)` and let `--normalize-input` standardise inside the model. The transcript-level steps need the log scale and give wrong gene totals on a standardised matrix without raising an error.
 - CUDA memory is tight: reduce `--batch-size` or use `--no-cuda`.
 - `gamma_knn` fails: verify `faiss-cpu` is installed (required dependency, but may be missing in some custom envs).
 - Hierarchical options fail: make sure `--tx2gene` matches the matrix row IDs.
