@@ -6,7 +6,7 @@
 [![License](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
 [![Documentation](https://readthedocs.org/projects/bsvae/badge/?version=latest)](https://bsvae.readthedocs.io/)
 
-BSVAE is a PyTorch package for feature-level module discovery in omics data. The main model, `GMMModuleVAE`, learns latent structure across features such as genes, transcripts, or proteins, then supports downstream network extraction, module assignment, latent analysis, and simulation-based benchmarking.
+BSVAE is a PyTorch package for feature-level module discovery in omics data. The main model, `GMMModuleVAE`, learns latent structure across features such as genes or transcripts, then supports downstream network extraction, module assignment, latent analysis, and simulation-based benchmarking.
 
 ## What The Package Provides
 
@@ -48,7 +48,7 @@ For development, use Poetry: `poetry install --with dev --extras "anndata yaml"`
 
 Training and most downstream commands expect an expression matrix in `features x samples` orientation:
 
-- rows are features such as genes, transcripts, or proteins
+- rows are features such as genes or transcripts
 - columns are sample IDs
 - the first column is the feature index when using CSV/TSV
 - values must be `log2(x + 1)` of normalised expression `x`: base 2 and a pseudocount of exactly 1
