@@ -9,9 +9,11 @@ BSVAE trains on feature profiles, not sample profiles. The main matrix must be `
 - rows are feature IDs
 - columns are sample IDs
 - CSV and TSV files use the first column as the row index
-- values are log-scale normalised expression, `log2(normalised counts + 1)`, for example counts divided by median-of-ratios size factors
+- values must be `log2(x + 1)` of normalised expression `x`: base 2 and a pseudocount of exactly 1
 
-Do not standardise features before training. `--normalize-input` z-scores each feature profile inside the model, and the transcript-level steps (gene coherence, the isoform-specific scan, `target-genes`) undo the `log2(x + 1)` transform to sum isoforms into their gene, so they need the log-scale matrix.
+**The `log2(x + 1)` requirement.** The transcript-level steps (gene coherence, the isoform-specific scan, `target-genes`) undo the transform with `2^v - 1` to sum isoforms into their gene, and the CLI has no option to change the base or the pseudocount. `log2(x)` without the pseudocount gives `-inf` for unexpressed transcripts, and a different base or pseudocount distorts the gene totals. For `x`, the benchmark used counts divided by median-of-ratios size factors (the scale `bsvae-simulate` writes). CPM and TPM also add up across isoforms and run, but were not benchmarked; on the simulations, plain CPM made features without module signal co-vary with the large modules.
+
+Do not standardise features before training. `--normalize-input` (off by default; pass it) z-scores each feature profile inside the model, and eigengenes and kME are computed on standardised profiles internally. A z-scored input matrix gives wrong gene totals and residuals at transcript level without raising an error. To remove technical covariates, use `regress-covariates`, which keeps each feature's mean so the matrix stays on the log scale.
 
 Supported formats:
 
