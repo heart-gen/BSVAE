@@ -12,7 +12,7 @@ The active training workflow is configured through explicit CLI flags, primarily
 - `--dropout` default `0.1`
 - `--sigma-min` default `0.3`
 - `--use-batch-norm` / `--no-batch-norm`
-- `--normalize-input`
+- `--normalize-input` / `--no-normalize-input` (default on)
 - `--diag-covariance`
 
 ## Optimization And Schedule
@@ -93,7 +93,6 @@ bsvae-train study1 \
   --dataset data/expression.csv \
   --n-modules 48 \
   --latent-dim 32 \
-  --normalize-input \
   --beta 2.0
 ```
 
@@ -106,7 +105,6 @@ bsvae-train iso1 \
   --dataset data/transcripts.csv \
   --tx2gene data/tx2gene.tsv \
   --n-modules 48 \
-  --normalize-input \
   --beta 2.0 \
   --hier-strength 0.05 --isoform-stratified
 ```

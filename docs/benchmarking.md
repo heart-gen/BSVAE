@@ -26,7 +26,7 @@ bsvae-benchmark summarize --results results/bench/results.tsv --by scenario_id,m
 Two options change what is being compared:
 
 - `--over-cluster-factor` (default 3) sets the number of GMM components: BSVAE is trained with the true module count of the scenario times this factor and post-processing merges back. By default the harness takes the count from the simulation (`--k-mode oracle`); `--k-mode elbo|stability` and the methods `bsvae_elbo_k` / `bsvae_stability_k` choose it from the data with one `bsvae-sweep-k` per dataset (see the [CLI reference](cli.md)); on real data choose it as in [Choosing K](hyperparameters.md#choosing-k).
-- `--no-normalize-input` turns off the per-feature z-scoring of the input that the harness applies before encoding (on by default for BSVAE methods; the same step is `--normalize-input` on `bsvae-train`).
+- `--no-normalize-input` turns off the per-feature z-scoring of the input that the harness applies before encoding (on by default for BSVAE methods, as on `bsvae-train`, which takes the same flag).
 
 ## 2. Methods
 

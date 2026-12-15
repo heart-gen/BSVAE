@@ -13,7 +13,7 @@ BSVAE trains on feature profiles, not sample profiles. The main matrix must be `
 
 **The `log2(x + 1)` requirement.** The transcript-level steps (gene coherence, the isoform-specific scan, `target-genes`) undo the transform with `2^v - 1` to sum isoforms into their gene, and the CLI has no option to change the base or the pseudocount. `log2(x)` without the pseudocount gives `-inf` for unexpressed transcripts, and a different base or pseudocount distorts the gene totals. For `x`, the benchmark used counts divided by median-of-ratios size factors (the scale `bsvae-simulate` writes). CPM and TPM also add up across isoforms and run, but were not benchmarked; on the simulations, plain CPM made features without module signal co-vary with the large modules.
 
-Do not standardise features before training. `--normalize-input` (off by default; pass it) z-scores each feature profile inside the model, and eigengenes and kME are computed on standardised profiles internally. A z-scored input matrix gives wrong gene totals and residuals at transcript level without raising an error. To remove technical covariates, use `regress-covariates`, which keeps each feature's mean so the matrix stays on the log scale.
+Do not standardise features before training. `bsvae-train` and `bsvae-sweep-k` z-score each feature profile inside the model by default (`--no-normalize-input` turns this off), and eigengenes and kME are computed on standardised profiles internally. A z-scored input matrix gives wrong gene totals and residuals at transcript level without raising an error. To remove technical covariates, use `regress-covariates`, which keeps each feature's mean so the matrix stays on the log scale.
 
 Supported formats:
 
@@ -53,7 +53,7 @@ bsvae-sweep-k sweep_prod \
   --stability-reps 5 \
   --val-frac 0.1 \
   --final-epochs 150 --warmup-epochs 30 --hidden-dims "[256,128]" \
-  --beta 2.0 --normalize-input
+  --beta 2.0
 ```
 
 The last two lines are the training settings the benchmark study validated (see section 4). `--final-epochs` defaults to `--sweep-epochs`, so set it to train the final model for the full 150 epochs.
@@ -79,14 +79,14 @@ bsvae-train study1 \
   --dataset data/expression.csv \
   --n-modules 48 \
   --epochs 150 --warmup-epochs 30 --hidden-dims "[256,128]" \
-  --beta 2.0 --normalize-input
+  --beta 2.0
 ```
 
-These are the settings the benchmark study validated (`bsvae.benchmark.runners.BSVAE_DEFAULTS`). The five flags after `--n-modules` change `bsvae-train` defaults that differ from them: `--epochs` 100, `--warmup-epochs` 20, `--hidden-dims` `[512,256,128]`, `--beta` 1.0 and no input normalisation. The rest of the benchmarked configuration is the defaults: latent dimension 32, batch size 128, learning rate 5e-4, the entropy balance loss at strength 0.1 and separation strength 0.1.
+These are the settings the benchmark study validated (`bsvae.benchmark.runners.BSVAE_DEFAULTS`). The four flags after `--n-modules` change `bsvae-train` defaults that differ from them: `--epochs` 100, `--warmup-epochs` 20, `--hidden-dims` `[512,256,128]` and `--beta` 1.0. The rest of the benchmarked configuration is the defaults: per-feature input normalisation, latent dimension 32, batch size 128, learning rate 5e-4, the entropy balance loss at strength 0.1 and separation strength 0.1.
 
 Useful flags to review for production runs:
 
-- `--normalize-input` (recommended for log-scale expression; on in the benchmarked configuration)
+- `--no-normalize-input` (turns off the per-feature z-scoring that is on by default and in the benchmarked configuration)
 - `--beta` (1–2 works well now that the KL is scaled per observed value; the benchmark used 2.0)
 - `--warmup-epochs`
 - `--transition-epochs`
@@ -262,7 +262,7 @@ bsvae-sweep-k transcripts_v1 \
   --dataset data/residualized_expression.tsv.gz \
   --k-grid 16:64:8 --sweep-epochs 100 --stability-reps 3 --val-frac 0.1 --final-epochs 150 \
   --warmup-epochs 30 --latent-dim 32 --hidden-dims "[256,128]" --batch-size 128 --lr 5e-4 \
-  --beta 2.0 --normalize-input --tx2gene data/tx2gene.tsv \
+  --beta 2.0 --tx2gene data/tx2gene.tsv \
   --checkpoint-every 25 --no-progress-bar
 ```
 
@@ -322,7 +322,7 @@ Then run steps 1 to 3 above with `--dataset $SCEN/expr/features_x_samples.tsv.gz
 ## 12. Common Problems
 
 - Data orientation is wrong: transpose sample-by-feature matrices before training.
-- Features were z-scored before training: pass `log2(normalised counts + 1)` and let `--normalize-input` standardise inside the model. The transcript-level steps need the log scale and give wrong gene totals on a standardised matrix without raising an error.
+- Features were z-scored before training: pass `log2(normalised counts + 1)` and let the model standardise each feature (the default). The transcript-level steps need the log scale and give wrong gene totals on a standardised matrix without raising an error.
 - CUDA memory is tight: reduce `--batch-size` or use `--no-cuda`.
 - `gamma_knn` fails: verify `faiss-cpu` is installed (required dependency, but may be missing in some custom envs).
 - Hierarchical options fail: make sure `--tx2gene` matches the matrix row IDs.

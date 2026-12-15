@@ -24,3 +24,13 @@ def test_defaults_agree_between_cli_entry_points(tmp_path):
     assert gmm_loss_kwargs(a) == gmm_loss_kwargs(b)
     assert a.free_bits == 0.0 and b.free_bits == 0.0
     assert a.bal_type == "entropy" and a.kl_per_element is True
+
+
+def test_normalize_input_on_by_default(tmp_path):
+    for cli, name in ((train_cli, "run"), (sweep_cli, "sweep")):
+        assert cli.parse_args([name, "--dataset", "x.csv"]).normalize_input is True
+        assert cli.parse_args([name, "--dataset", "x.csv", "--normalize-input"]).normalize_input is True
+        off = cli.parse_args([name, "--dataset", "x.csv", "--no-normalize-input"])
+        assert off.normalize_input is False
+        assert model_kwargs(off, 50)["normalize_input"] is False
+        assert gmm_loss_kwargs(off)["normalize_input"] is False

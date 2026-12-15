@@ -55,7 +55,7 @@ Training and most downstream commands expect an expression matrix in `features x
 
 **The `log2(x + 1)` requirement.** The transcript-level steps (gene coherence, the isoform-specific scan, `target-genes`) undo the transform with `2^v - 1` to sum isoforms into their gene, and the CLI has no option to change the base or the pseudocount. `log2(x)` without the pseudocount gives `-inf` for unexpressed transcripts, and a different base or pseudocount distorts the gene totals. For `x`, the benchmark used counts divided by median-of-ratios size factors (the scale `bsvae-simulate` writes). CPM and TPM also add up across isoforms and run, but were not benchmarked; on the simulations, plain CPM made features without module signal co-vary with the large modules.
 
-Do not standardise features yourself. `--normalize-input` (off by default; pass it) z-scores each feature profile inside the model, and eigengenes and kME are computed on standardised profiles internally. A z-scored input matrix gives wrong gene totals and residuals at transcript level without raising an error. To remove technical covariates, use `regress-covariates`, which keeps each feature's mean so the matrix stays on the log scale.
+Do not standardise features yourself. `bsvae-train` and `bsvae-sweep-k` z-score each feature profile inside the model by default (`--no-normalize-input` turns this off), and eigengenes and kME are computed on standardised profiles internally. A z-scored input matrix gives wrong gene totals and residuals at transcript level without raising an error. To remove technical covariates, use `regress-covariates`, which keeps each feature's mean so the matrix stays on the log scale.
 
 Supported loaders:
 
@@ -99,10 +99,10 @@ bsvae-train study1 \
   --dataset data/expression.csv \
   --n-modules 36 \
   --epochs 150 --warmup-epochs 30 --hidden-dims "[256,128]" \
-  --beta 2.0 --normalize-input
+  --beta 2.0
 ```
 
-The five flags after `--n-modules` change `bsvae-train` defaults that differ from the benchmarked configuration: `--epochs` 100, `--warmup-epochs` 20, `--hidden-dims` `[512,256,128]`, `--beta` 1.0 and no input normalisation. The benchmark's other settings are the defaults: latent dimension 32, batch size 128, learning rate 5e-4, the entropy balance loss at strength 0.1 and separation strength 0.1. See [Hyperparameters](https://bsvae.readthedocs.io/en/latest/hyperparameters.html).
+The four flags after `--n-modules` change `bsvae-train` defaults that differ from the benchmarked configuration: `--epochs` 100, `--warmup-epochs` 20, `--hidden-dims` `[512,256,128]` and `--beta` 1.0. The benchmark's other settings are the defaults: per-feature input normalisation, latent dimension 32, batch size 128, learning rate 5e-4, the entropy balance loss at strength 0.1 and separation strength 0.1. See [Hyperparameters](https://bsvae.readthedocs.io/en/latest/hyperparameters.html).
 
 Recommended production flow: train with a generous number of GMM components, about three times the number of modules you expect (at least 20; `--n-modules 36` above is three times an expected 12), and let `extract-modules` merge components whose eigengenes correlate (see [Choosing K](https://bsvae.readthedocs.io/en/latest/hyperparameters.html#choosing-k)). `bsvae-sweep-k` is an optional check of that component count by held-out ELBO and, with `--stability-reps`, by seed stability; it retrains the selected model so the steps below can start from it.
 
@@ -114,7 +114,7 @@ bsvae-sweep-k sweep1 \
   --stability-reps 5 \
   --val-frac 0.1 \
   --final-epochs 150 --warmup-epochs 30 --hidden-dims "[256,128]" \
-  --beta 2.0 --normalize-input
+  --beta 2.0
 ```
 
 This writes sweep outputs under `results/sweep1/sweep_k/` and retrains the selected model under `results/sweep1/final_k<K>/`. `--final-epochs` defaults to `--sweep-epochs`, so set it to train the final model for the full 150 epochs.
@@ -190,7 +190,7 @@ SCEN=$(ls -d sim/scenarios/*/rep_000 | head -1)
 #    (with --tx2gene the held-out split keeps each gene's isoforms together)
 bsvae-sweep-k iso1 --dataset $SCEN/expr/features_x_samples.tsv.gz \
   --k-grid 12,18,24 --sweep-epochs 60 --stability-reps 2 --val-frac 0.1 \
-  --final-epochs 150 --warmup-epochs 30 --hidden-dims "[256,128]" --beta 2.0 --normalize-input \
+  --final-epochs 150 --warmup-epochs 30 --hidden-dims "[256,128]" --beta 2.0 \
   --tx2gene $SCEN/truth/tx2gene.tsv
 
 # 3. two outputs: gene-coherent modules and the isoform-specific residual scan
