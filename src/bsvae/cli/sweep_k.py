@@ -12,6 +12,12 @@ Selection
 * ``--stability-reps > 1``: highest mean pairwise ARI of hard assignments on
   the held-out features across replicates; ties broken by held-out ELBO.
 
+Replicates differ in their initialisation seed (``--stability-resample seed``,
+the default). With ``--stability-resample bootstrap`` each replicate also
+trains on a bootstrap resample of the samples (columns, drawn with
+replacement), and its held-out features are assigned through the same
+resample, so the agreement also reflects sampling variation in the data.
+
 The held-out split is on features; when ``--tx2gene`` is given it is on
 genes so sibling isoforms never straddle the split.
 """
@@ -112,6 +118,26 @@ def _split_feature_indices(
         else:
             train.extend(unit)
     return sorted(train), sorted(val)
+
+
+STABILITY_RESAMPLE = ("seed", "bootstrap")
+
+
+def _bootstrap_columns(n_samples: int, seed: int) -> np.ndarray:
+    """Sample (column) indices of one bootstrap resample: ``n_samples`` draws with replacement."""
+    return np.random.default_rng(seed).integers(0, n_samples, size=n_samples)
+
+
+def _resample_samples(dataset: OmicsDataset, columns: Sequence[int], return_index: bool) -> OmicsDataset:
+    """The dataset on a resample of its samples; repeated samples get distinct IDs."""
+    cols = np.asarray(columns, dtype=int)
+    return OmicsDataset(
+        data=dataset.data.numpy()[:, cols],
+        feature_ids=list(dataset.feature_ids),
+        sample_ids=[f"{dataset.sample_ids[c]}#{j}" for j, c in enumerate(cols)],
+        logger=dataset.logger,
+        return_index=return_index,
+    )
 
 
 def _subset_dataset(dataset: OmicsDataset, indices: Sequence[int], return_index: bool) -> OmicsDataset:
@@ -235,6 +261,10 @@ def parse_args(cli_args=None):
                    help="Number of training replicates per K for stability (default: 1).")
     p.add_argument("--stability-seed", type=int, default=13,
                    help="Base seed for stability replicates.")
+    p.add_argument("--stability-resample", choices=STABILITY_RESAMPLE, default="seed",
+                   help="What varies between stability replicates: 'seed', the initialisation seed only, or "
+                        "'bootstrap', the seed and a bootstrap resample of the samples (columns), applied to the "
+                        "training and held-out features alike (default: seed).")
     p.add_argument("--train-final", action="store_true", default=True,
                    help="Retrain best K on full dataset after sweep.")
     p.add_argument("--no-train-final", dest="train_final", action="store_false")
@@ -251,6 +281,11 @@ def parse_args(cli_args=None):
 
 def main(args):
     logger = setup_logging(args.log_level, name=__name__)
+    resample = getattr(args, "stability_resample", "seed")
+    if resample not in STABILITY_RESAMPLE:
+        raise ValueError(f"--stability-resample must be one of {STABILITY_RESAMPLE} (got {resample!r})")
+    if resample != "seed" and args.stability_reps < 2:
+        raise ValueError("--stability-resample bootstrap needs --stability-reps of 2 or more")
     set_seed(args.seed)
 
     sweep_root = os.path.join(args.outdir, args.name, "sweep_k")
@@ -288,14 +323,20 @@ def main(args):
         per_rep: list[dict] = []
         per_rep_assignments: list[list[int]] = []
         k_dir = os.path.join(sweep_root, f"k{k}")
-        logger.info("Sweep: K=%d | out=%s | reps=%d", k, k_dir, args.stability_reps)
+        logger.info("Sweep: K=%d | out=%s | reps=%d | resample=%s", k, k_dir, args.stability_reps, resample)
 
         for rep in range(max(1, args.stability_reps)):
             rep_seed = args.stability_seed + rep
             rep_dir = os.path.join(k_dir, f"rep_{rep:02d}")
             args._phase = f"sweep_rep_{rep:02d}"
+            rep_train, rep_val = train_ds, val_ds
+            if resample == "bootstrap":
+                # The same draw for every K, so the K grid is compared on the same resamples.
+                cols = _bootstrap_columns(train_ds.n_samples, rep_seed)
+                rep_train = _resample_samples(train_ds, cols, return_index=True)
+                rep_val = _resample_samples(val_ds, cols, return_index=False)
             val, hard = _train_and_eval(
-                args=args, train_ds=train_ds, val_ds=val_ds, out_dir=rep_dir,
+                args=args, train_ds=rep_train, val_ds=rep_val, out_dir=rep_dir,
                 epochs=args.sweep_epochs, logger=logger, seed=rep_seed,
                 compute_assignments=(args.stability_reps > 1),
             )
@@ -351,6 +392,7 @@ def main(args):
         "gene_aware_split": bool(split_groups),
         "stability_reps": args.stability_reps,
         "stability_seed": args.stability_seed,
+        "stability_resample": resample,
         "results_csv": results_csv,
     }
     with open(os.path.join(sweep_root, "sweep_summary.json"), "w") as f:

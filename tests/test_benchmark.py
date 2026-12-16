@@ -294,6 +294,33 @@ def test_select_k_reads_both_selections(tmp_path):
         select_k(csv, "oracle")
 
 
+def test_select_k_bootstrap_applies_the_stability_rule(tmp_path):
+    from bsvae.benchmark.kselect import select_k, sweep_name, sweep_results_path
+
+    csv = tmp_path / "sweep_results.csv"
+    csv.write_text(
+        "k,val_elbo_mean,val_elbo_std,val_loss_mean,stability_ari_mean,stability_ari_std,reps,out_dir\n"
+        "4,0.90,0,0.7,0.60,0.1,3,x\n8,0.88,0,0.7,0.40,0.1,3,x\n"
+    )
+    assert select_k(csv, "bootstrap")[0] == 4 and select_k(csv, "elbo")[0] == 8
+    assert sweep_name() == "sweep" and sweep_name("bootstrap") == "sweep_bootstrap"
+    assert sweep_results_path("r").parts[-3] == "sweep"
+    assert sweep_results_path("r", "bootstrap").parts[-3] == "sweep_bootstrap"
+
+
+def test_over_cluster_suffix():
+    from bsvae.benchmark.harness import _coherent, is_known_method, split_over_cluster
+
+    assert split_over_cluster("bsvae_stability_k_oc2") == ("bsvae_stability_k", 2.0)
+    assert split_over_cluster("bsvae_oc4") == ("bsvae", 4.0)
+    assert split_over_cluster("bsvae_bootstrap_k_oc2p5") == ("bsvae_bootstrap_k", 2.5)
+    assert split_over_cluster("bsvae_stability_k") == ("bsvae_stability_k", None)
+    for bad in ("wgcna_oc2", "bsvae_hier_oc2", "bsvae_isoform_oc2", "bsvae_oc0", "bsvae_ocx", "nosuch_oc2"):
+        assert split_over_cluster(bad)[1] is None and not is_known_method(bad), bad
+    assert is_known_method("bsvae_bootstrap_k") and is_known_method("bsvae_stability_k_oc4")
+    assert _coherent("bsvae_stability_k_oc2") and _coherent("bsvae_bootstrap_k") and not _coherent("bsvae_raw_oc2")
+
+
 def test_method_names_for_k_modes_and_fixed_resolution():
     from bsvae.benchmark.harness import _coherent, is_known_method
     from bsvae.cli.benchmark import build_parser
@@ -333,6 +360,44 @@ def test_run_grid_data_driven_k_shares_one_sweep(tmp_path):
         assert (run_dir / "methods" / m / "seed_0" / "modules.csv").exists()
         p = json.loads((run_dir / "methods" / m / "seed_0" / "metrics.json").read_text())["params"]
         assert p["n_modules_oracle"] == 3 and p["selected_k"] == p["n_modules_expected"]
+
+
+def test_run_grid_bootstrap_k_and_over_cluster_suffix(tmp_path):
+    from bsvae.benchmark.kselect import sweep_results_path
+    from bsvae.benchmark.runners import over_cluster_k
+
+    cfg = {
+        "base_seed": 3, "reps": 1,
+        "generator": dict(ISOFORM_GENERATOR_DEFAULTS, n_genes=120, n_samples=30, n_modules=3),
+        "grid": {"alpha": [1.0]},
+        "outputs": {"emit_gnvae_folds": False},
+    }
+    bs = {"epochs": 4, "warmup_epochs": 1, "transition_epochs": 1, "hidden_dims": [16], "no_cuda": True,
+          "_k_grid": [2, 3], "_sweep_epochs": 3, "_stability_reps": 2}
+    methods = ("bsvae_stability_k", "bsvae_stability_k_oc2", "bsvae_bootstrap_k", "bsvae_oc1")
+    df = run_grid(cfg, tmp_path, methods=methods, seeds=[0], bsvae_cfg=bs)
+    assert list(df["method"]) == list(methods) and (df["status"] == "ok").all()
+    run_dir = tmp_path / "scenarios" / df["scenario_id"].iloc[0] / "rep_000"
+    assert sweep_results_path(run_dir).exists() and sweep_results_path(run_dir, "bootstrap").exists()
+    boot = json.loads((sweep_results_path(run_dir, "bootstrap").parent / "sweep_summary.json").read_text())
+    assert boot["stability_resample"] == "bootstrap"
+    r = df.set_index("method")
+    assert r.loc["bsvae_bootstrap_k", "k_mode"] == "bootstrap"
+    # the two seed-stability rows share one sweep, so they select the same K
+    assert r.loc["bsvae_stability_k", "selected_k"] == r.loc["bsvae_stability_k_oc2", "selected_k"]
+    assert r.loc["bsvae_stability_k_oc2", "over_cluster_factor"] == 2.0 and r.loc["bsvae_oc1", "over_cluster_factor"] == 1.0
+    assert pd.isna(r.loc["bsvae_stability_k", "over_cluster_factor"])
+    # an _oc<F> row trains exactly F x K components (no 20-component floor); the plain rows keep the floor
+    n_feat = len(pd.read_csv(run_dir / "methods" / "bsvae_oc1" / "seed_0" / "modules.csv"))
+    k_stab = int(r.loc["bsvae_stability_k_oc2", "selected_k"])
+    for m, k, f in (("bsvae_stability_k_oc2", k_stab, 2.0), ("bsvae_oc1", 3, 1.0)):
+        p = json.loads((run_dir / "methods" / m / "seed_0" / "metrics.json").read_text())["params"]
+        assert p["over_cluster_factor"] == f
+        assert p["n_components_trained"] == over_cluster_k(k, f, minimum=0, n_features=n_feat)
+    assert json.loads((run_dir / "methods" / "bsvae_oc1" / "seed_0" / "metrics.json").read_text())[
+        "params"]["n_components_trained"] == 3
+    p = json.loads((run_dir / "methods" / "bsvae_stability_k" / "seed_0" / "metrics.json").read_text())["params"]
+    assert p["n_components_trained"] == over_cluster_k(k_stab, 3.0, n_features=n_feat)
 
 
 def test_bsvae_hier_is_deprecated(tmp_path):

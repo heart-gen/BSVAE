@@ -74,3 +74,47 @@ def test_sweep_k_stability_selection(toy_isoform_dataset, tmp_path):
     assert summary["selection_metric"] == "stability_ari"
     res = pd.read_csv(tmp_path / "sweep" / "sweep_k" / "sweep_results.csv")
     assert np.isfinite(res["stability_ari_mean"]).all()
+
+
+def test_bootstrap_columns_resample_with_replacement():
+    a = sweep_k._bootstrap_columns(50, seed=7)
+    assert a.shape == (50,) and a.min() >= 0 and a.max() < 50
+    assert len(set(a.tolist())) < 50                       # some samples drawn twice
+    assert (a == sweep_k._bootstrap_columns(50, seed=7)).all()
+    assert not (a == sweep_k._bootstrap_columns(50, seed=8)).all()
+
+
+def test_resample_samples_keeps_features_and_gives_unique_sample_ids(toy_isoform_dataset):
+    from bsvae.utils.datasets import OmicsDataset
+
+    expr, _, tx_ids, _ = toy_isoform_dataset
+    ds = OmicsDataset(expr, return_index=True)
+    cols = [0, 0, 3, 9]
+    rs = sweep_k._resample_samples(ds, cols, return_index=False)
+    assert rs.feature_ids == ds.feature_ids == tx_ids
+    assert rs.n_samples == 4 and len(set(rs.sample_ids)) == 4
+    assert np.allclose(rs.data.numpy(), ds.data.numpy()[:, cols])
+
+
+def test_sweep_k_bootstrap_stability(toy_isoform_dataset, tmp_path):
+    expr, tx2gene, _, _ = toy_isoform_dataset
+    common = [
+        "--dataset", expr, "--outdir", str(tmp_path), "--no-cuda", "--no-progress-bar",
+        "--k-grid", "2,3", "--sweep-epochs", "3", "--warmup-epochs", "1", "--transition-epochs", "1",
+        "--latent-dim", "4", "--hidden-dims", "[8]", "--batch-size", "4", "--val-frac", "0.25",
+        "--tx2gene", tx2gene, "--no-train-final", "--stability-resample", "bootstrap",
+    ]
+    sweep_k.main(sweep_k.parse_args(["boot", *common, "--stability-reps", "2"]))
+    root = tmp_path / "boot" / "sweep_k"
+    summary = json.load(open(root / "sweep_summary.json"))
+    assert summary["selection_metric"] == "stability_ari" and summary["stability_resample"] == "bootstrap"
+    res = pd.read_csv(root / "sweep_results.csv")
+    assert list(res["k"]) == [2, 3] and np.isfinite(res["stability_ari_mean"]).all()
+    with pytest.raises(ValueError, match="stability-reps"):
+        sweep_k.main(sweep_k.parse_args(["boot1", *common, "--stability-reps", "1"]))
+
+
+def test_sweep_k_default_resample_is_seed(toy_isoform_dataset, tmp_path):
+    expr, _, _, _ = toy_isoform_dataset
+    args = sweep_k.parse_args(["sweep", "--dataset", expr, "--outdir", str(tmp_path)])
+    assert args.stability_resample == "seed" and args.stability_reps == 1

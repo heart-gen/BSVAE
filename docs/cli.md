@@ -92,6 +92,7 @@ Key options:
 - `--sweep-epochs` default `60`
 - `--stability-reps` default `1`
 - `--stability-seed` default `13`
+- `--stability-resample` default `seed`: what varies between stability replicates; `bootstrap` also trains each replicate on a bootstrap resample of the samples (columns, with replacement) and assigns its held-out features through the same resample
 - `--val-frac` default `0.1`
 - `--val-seed` default `13`
 - `--train-final` enabled by default
@@ -103,7 +104,7 @@ All model, loss and schedule flags are shared with `bsvae-train` (same parser gr
 Selection behavior:
 
 - `--stability-reps 1`: select the best `K` by held-out ELBO (reconstruction + β·KL, without the regularisers, which are not comparable across `K`)
-- `--stability-reps > 1`: select the best `K` by mean pairwise ARI across held-out-feature assignments; ties are broken by held-out ELBO
+- `--stability-reps > 1`: select the best `K` by mean pairwise ARI across held-out-feature assignments; ties are broken by held-out ELBO. With `--stability-resample bootstrap` the replicates differ in their sample resample as well as their seed, so the agreement also reflects sampling variation; it needs `--stability-reps` of 2 or more
 - with `--tx2gene`, the held-out split is made by gene so sibling isoforms never straddle the split
 
 Outputs:
@@ -482,14 +483,14 @@ bsvae-benchmark summarize --results results/bench/results.tsv
 
 - `--rep-ids` default `None`: comma list of replicate indices to run; overrides `--reps`
 - `--scenario-ids` default `None`: comma list of scenario ids to restrict the grid
-- `--k-mode` default `oracle`: how the BSVAE methods set their component count. `oracle` trains with the true module count times `--over-cluster-factor`; `elbo` and `stability` run one `bsvae-sweep-k` per dataset (cached under `<outdir>/methods/_ksweep` and shared by concurrent rows) over `--k-grid` (default `4,6,8,12,16,24,32`) with `--sweep-epochs` (default `60`) and `--stability-reps` (default `3`), and take the held-out-ELBO or the stability-selected K; the methods `bsvae_elbo_k` and `bsvae_stability_k` force a mode. The selected K and both candidates are written to `metrics.json` and the results table. On real data choose the component count as in [Choosing K](hyperparameters.md#choosing-k)
+- `--k-mode` default `oracle`: how the BSVAE methods set their component count. `oracle` trains with the true module count times `--over-cluster-factor`; `elbo` and `stability` run one `bsvae-sweep-k` per dataset (cached under `<outdir>/methods/_ksweep` and shared by concurrent rows; `bootstrap` runs a second one with `--stability-resample bootstrap`, cached beside it, and applies the stability rule to it) over `--k-grid` (default `4,6,8,12,16,24,32`) with `--sweep-epochs` (default `60`) and `--stability-reps` (default `3`), and take the held-out-ELBO or the stability-selected K; the methods `bsvae_elbo_k` and `bsvae_stability_k` force a mode. The selected K and both candidates are written to `metrics.json` and the results table. On real data choose the component count as in [Choosing K](hyperparameters.md#choosing-k)
 - `--method-timeout` default `7200`: seconds allowed to an external method process (`acorde`, `twn`) before the row fails
 - `--no-resume`: ignore an existing `results.tsv` and re-run every row (by default finished rows are skipped)
 - `--no-normalize-input`: do not z-score each feature across samples before encoding (on by default for BSVAE methods, as on `bsvae-train`, which takes the same flag)
 
 `summarize` groups the rows with `--by` (default `scenario_id,method`, any comma list of columns) and writes to `--output` or stdout. See [Benchmarking](benchmarking.md) for the SLURM layout, output schemas and results.
 
-BSVAE is trained with `--over-cluster-factor` (default 3) times the true module count and merged back by post-processing; pass `--over-cluster-factor 1` to train with the true K. Methods: `bsvae`, `bsvae_consensus` (majority vote over `--consensus-runs` seeds, default 3), `bsvae_isoform` (isoform-specific membership calls, scored by switched-isoform recall/precision/ARI), `bsvae_regressed` / `wgcna_regressed` (batch regressed out of the simulated matrix first), `wgcna` (signed network, the WGCNA authors' recommendation), `wgcna_unsigned`, `wgcna_signed`, `wgcna_k<N>` (WGCNA's network cut into N clusters by spectral clustering of the TOM, for a resolution-matched comparison), `bsvae_elbo_k` / `bsvae_stability_k` (`bsvae` with K chosen from the data, see `--k-mode`), and the comparison methods below.
+BSVAE is trained with `--over-cluster-factor` (default 3) times the true module count and merged back by post-processing; pass `--over-cluster-factor 1` to train with the true K. Methods: `bsvae`, `bsvae_consensus` (majority vote over `--consensus-runs` seeds, default 3), `bsvae_isoform` (isoform-specific membership calls, scored by switched-isoform recall/precision/ARI), `bsvae_regressed` / `wgcna_regressed` (batch regressed out of the simulated matrix first), `wgcna` (signed network, the WGCNA authors' recommendation), `wgcna_unsigned`, `wgcna_signed`, `wgcna_k<N>` (WGCNA's network cut into N clusters by spectral clustering of the TOM, for a resolution-matched comparison), `bsvae_elbo_k` / `bsvae_stability_k` / `bsvae_bootstrap_k` (`bsvae` with K chosen from the data, see `--k-mode`), and the comparison methods below. A BSVAE method name with the suffix `_oc<F>` (`bsvae_oc2`, `bsvae_stability_k_oc4`, `bsvae_oc2p5` for 2.5) trains exactly F times its module count, without the 20-component floor, under its own output directory, so several factors can run on one dataset and share its K sweep.
 
 Comparison methods (`bsvae.benchmark.methods`):
 

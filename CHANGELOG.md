@@ -4,6 +4,12 @@ Versions follow the git tags (`vX.Y.Z`). Benchmark results quoted here are simul
 
 ## Unreleased
 
+### Added
+
+* `bsvae-sweep-k --stability-resample bootstrap`: each stability replicate also trains on a bootstrap resample of the samples (columns, drawn with replacement), and its held-out features are assigned through the same resample, so the stability score reflects sampling variation as well as the initialisation seed. The default (`seed`) is unchanged, and so is the default selection (`--stability-reps 1`, held-out ELBO).
+* Harness method `bsvae_bootstrap_k` and `--k-mode bootstrap`: K chosen by the stability rule on a bootstrap sweep, cached beside the seed sweep (`<run_dir>/methods/_ksweep/sweep_bootstrap`).
+* Harness method suffix `_oc<F>` for the BSVAE methods (`bsvae_oc2`, `bsvae_stability_k_oc4`, `bsvae_oc2p5` = 2.5): trains exactly F times the module count, without the 20-component floor that `over_cluster_k` otherwise applies, under the row's own output directory, so several over-clustering factors can run on one dataset and share its K sweep. Rows record `over_cluster_factor`. `run_bsvae` gains `min_components` (default 20, the previous fixed floor).
+
 ### Changed
 
 * `bsvae-train` and `bsvae-sweep-k` now z-score each feature profile across samples before encoding by default; `--no-normalize-input` turns it off and restores the earlier default. The benchmark harness and the benchmark study's real-data analysis always trained this way (`bsvae.benchmark.runners.BSVAE_DEFAULTS`). `--normalize-input` is still accepted, so existing commands behave as before; a run that relied on the old default without the flag now trains on standardised profiles. A saved model keeps the setting it was trained with. The Python API default (`GMMModuleVAE(normalize_input=False)`) is unchanged.
