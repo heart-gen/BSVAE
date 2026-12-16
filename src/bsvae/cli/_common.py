@@ -108,9 +108,12 @@ def add_model_args(p: argparse.ArgumentParser) -> None:
     g.add_argument("--use-batch-norm", action="store_true", dest="use_batch_norm", default=True)
     g.add_argument("--sigma-min", type=float, default=0.3,
                    help="GMM component σ floor (default: 0.3).")
-    g.add_argument("--normalize-input", action="store_true", default=False,
+    g.add_argument("--normalize-input", action="store_true", dest="normalize_input", default=True,
                    help="Z-score each feature profile across samples before encoding. "
-                        "Recommended for count-derived data (log2-CPM, etc.).")
+                        "Give the input on the log2(x + 1) scale, not z-scored.")
+    g.add_argument("--no-normalize-input", action="store_false", dest="normalize_input",
+                   default=argparse.SUPPRESS,
+                   help="Encode each feature profile as given, without z-scoring it.")
     g.add_argument("--diag-covariance", action="store_true", default=False,
                    help="Learn a variance per latent dimension for each GMM component "
                         "(diagonal instead of isotropic covariance).")

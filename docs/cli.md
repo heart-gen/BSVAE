@@ -33,7 +33,7 @@ Common options:
 - `--dropout` default `0.1`
 - `--use-batch-norm` / `--no-batch-norm`
 - `--sigma-min` default `0.3`
-- `--normalize-input`
+- `--normalize-input` / `--no-normalize-input` (default on: z-score each feature across samples before encoding)
 - `--diag-covariance` (one variance per latent dimension per component instead of isotropic)
 - `--beta` default `1.0` (a true per-element ELBO weight; see `--no-kl-per-element`)
 - `--no-kl-per-element` legacy KL scaling (sum over latent dims), whose effective β grows with the number of samples
@@ -485,7 +485,7 @@ bsvae-benchmark summarize --results results/bench/results.tsv
 - `--k-mode` default `oracle`: how the BSVAE methods set their component count. `oracle` trains with the true module count times `--over-cluster-factor`; `elbo` and `stability` run one `bsvae-sweep-k` per dataset (cached under `<outdir>/methods/_ksweep` and shared by concurrent rows) over `--k-grid` (default `4,6,8,12,16,24,32`) with `--sweep-epochs` (default `60`) and `--stability-reps` (default `3`), and take the held-out-ELBO or the stability-selected K; the methods `bsvae_elbo_k` and `bsvae_stability_k` force a mode. The selected K and both candidates are written to `metrics.json` and the results table. On real data choose the component count as in [Choosing K](hyperparameters.md#choosing-k)
 - `--method-timeout` default `7200`: seconds allowed to an external method process (`acorde`, `twn`) before the row fails
 - `--no-resume`: ignore an existing `results.tsv` and re-run every row (by default finished rows are skipped)
-- `--no-normalize-input`: do not z-score each feature across samples before encoding (the harness turns this on for BSVAE methods; it is `--normalize-input` on `bsvae-train`)
+- `--no-normalize-input`: do not z-score each feature across samples before encoding (on by default for BSVAE methods, as on `bsvae-train`, which takes the same flag)
 
 `summarize` groups the rows with `--by` (default `scenario_id,method`, any comma list of columns) and writes to `--output` or stdout. See [Benchmarking](benchmarking.md) for the SLURM layout, output schemas and results.
 

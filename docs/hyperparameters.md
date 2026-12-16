@@ -12,7 +12,7 @@ The active training workflow is configured through explicit CLI flags, primarily
 - `--dropout` default `0.1`
 - `--sigma-min` default `0.3`
 - `--use-batch-norm` / `--no-batch-norm`
-- `--normalize-input`
+- `--normalize-input` / `--no-normalize-input` (default on)
 - `--diag-covariance`
 
 ## Optimization And Schedule
@@ -86,32 +86,38 @@ bsvae-train pilot \
   --epochs 30
 ```
 
-Typical baseline:
+Typical baseline, with the settings the benchmark study validated (`bsvae.benchmark.runners.BSVAE_DEFAULTS`):
 
 ```bash
 bsvae-train study1 \
   --dataset data/expression.csv \
   --n-modules 48 \
-  --latent-dim 32 \
-  --normalize-input \
+  --epochs 150 --warmup-epochs 30 --hidden-dims "[256,128]" \
   --beta 2.0
 ```
 
-(`--n-modules 48` for roughly 16 expected modules; post-processing merges the rest.)
+(`--n-modules 48` for roughly 16 expected modules; post-processing merges the rest.) The rest of the benchmarked configuration is the defaults: input normalisation, latent dimension 32, batch size 128, learning rate 5e-4, the entropy balance loss at strength 0.1 and separation strength 0.1.
 
-Transcript-level data:
+Transcript-level data: train with the same settings, then pass the transcript-to-gene map to `extract-modules`, which applies gene coherence and runs the isoform-specific scan:
 
 ```bash
 bsvae-train iso1 \
   --dataset data/transcripts.csv \
-  --tx2gene data/tx2gene.tsv \
   --n-modules 48 \
-  --normalize-input \
-  --beta 2.0 \
-  --hier-strength 0.05 --isoform-stratified
+  --epochs 150 --warmup-epochs 30 --hidden-dims "[256,128]" \
+  --beta 2.0
+
+bsvae-networks extract-modules \
+  --model-path results/iso1 \
+  --dataset data/transcripts.csv --expr data/transcripts.csv \
+  --tx2gene data/tx2gene.tsv \
+  --covariates data/covariates.tsv --max-target-corr 0.4 \
+  --output-dir results/iso1/modules
 ```
 
-On the reference simulations (`scripts/benchmark_sims.py`), `--beta` between 1 and 2 with `--normalize-input` and no latent-correlation loss recovered modules best; `--latent-corr-strength 0.5`, which earlier runs used to counteract the over-weighted KL, lowers ARI now that the KL is scaled per element. The hierarchical loss trades isoform-split detection for within-gene agreement: `--hier-strength 0.05` keeps most switched isoforms separable, while disabling `--hier-corr-weight` forces isoforms together and halves split detection.
+`bsvae-train` reads `--tx2gene` only for the hierarchical loss and `--isoform-stratified`, so the training command leaves it out. `--covariates` (log library size and other technical covariates, samples in the first column) and `--max-target-corr 0.4` lower the null type-I error of the scan.
+
+On the reference simulations (`scripts/benchmark_sims.py`), `--beta` between 1 and 2 with input normalisation and no latent-correlation loss recovered modules best; `--latent-corr-strength 0.5`, which earlier runs used to counteract the over-weighted KL, lowers ARI now that the KL is scaled per element. The hierarchical loss (`--hier-strength` with `--isoform-stratified` and `--tx2gene`) is optional and off in the benchmarked configuration. Its benchmark row (`bsvae_hier`, `--hier-strength 0.05`) was scored without the gene-coherence step that `bsvae` applies: against BSVAE also scored without coherence (`bsvae_raw`), the hierarchical loss raised transcript-level ARI from 0.70 to 0.73, and the coherence step alone raised it to 0.78; the two together have not been benchmarked. The loss trades isoform-split detection for within-gene agreement: `--hier-strength 0.05` keeps most switched isoforms separable, while `--no-hier-corr-weight` forces isoforms together and halves split detection.
 
 Model-selection workflow:
 
@@ -121,5 +127,9 @@ bsvae-sweep-k sweep1 \
   --k-grid 8,12,16,24,32 \
   --sweep-epochs 60 \
   --stability-reps 5 \
-  --val-frac 0.1
+  --val-frac 0.1 \
+  --final-epochs 150 --warmup-epochs 30 --hidden-dims "[256,128]" \
+  --beta 2.0
 ```
+
+`--final-epochs` defaults to `--sweep-epochs`, so set it to train the selected model for the full 150 epochs. With transcript-level data, add `--tx2gene` so the held-out split keeps each gene's isoforms together.

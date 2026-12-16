@@ -2,6 +2,17 @@
 
 Versions follow the git tags (`vX.Y.Z`). Benchmark results quoted here are simulation results; the full tables and the scripts that produce them are described in [docs/benchmarking.md](docs/benchmarking.md).
 
+## Unreleased
+
+### Changed
+
+* `bsvae-train` and `bsvae-sweep-k` now z-score each feature profile across samples before encoding by default; `--no-normalize-input` turns it off and restores the earlier default. The benchmark harness and the benchmark study's real-data analysis always trained this way (`bsvae.benchmark.runners.BSVAE_DEFAULTS`). `--normalize-input` is still accepted, so existing commands behave as before; a run that relied on the old default without the flag now trains on standardised profiles. A saved model keeps the setting it was trained with. The Python API default (`GMMModuleVAE(normalize_input=False)`) is unchanged.
+* `scripts/benchmark_confounding.py` no longer runs `bsvae_hier` by default.
+
+### Deprecated
+
+* The harness method `bsvae_hier`. It trains with the hierarchical loss (`--hier-strength 0.05`, gene-grouped batches) but is scored without the gene-coherence step that `bsvae` applies, so a `bsvae_hier` − `bsvae` difference mixes the loss with the coherence step; the like-for-like comparison is with `bsvae_raw`. `run_grid` (and so `bsvae-benchmark run`) now issues a `FutureWarning` and a log warning when it is requested (`DEPRECATED_METHODS`, `warn_deprecated_methods`); it still runs, so earlier results can be reproduced, and will be removed in a later release. To benchmark the hierarchical loss, run `bsvae` and `bsvae_raw` with `--hier-strength 0.05 --isoform-stratified` in a separate output directory.
+
 ## 0.4.4 - 2026-11-06
 
 Benchmark-script release for the rare-isoform figure, with two fixes for pandas copy-on-write (the pandas 3 default). No default of a production command changes.

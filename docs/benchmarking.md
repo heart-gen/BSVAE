@@ -1,6 +1,6 @@
 # Benchmarking
 
-BSVAE ships a benchmark harness (`bsvae-benchmark`), a simulator (`bsvae-simulate`) and a set of evaluation scripts under `scripts/`. The full study that uses them, with SLURM drivers, task tables and the committed result tables, lives in the companion repository [`bsvae-benchmarking`](https://github.com/heart-gen/bsvae-benchmarking), which pins BSVAE to an exact commit. This page describes the workflow and the files it produces, so you can run a small version locally or reproduce the study on a cluster.
+BSVAE ships a benchmark harness (`bsvae-benchmark`), a simulator (`bsvae-simulate`) and a set of evaluation scripts under `scripts/`. The full study that uses them, with SLURM drivers, task tables and the committed result tables, lives in the companion repository [`bsvae-benchmarking`](https://github.com/heart-gen/bsvae-benchmarking), which pins BSVAE to a release tag (`env/bsvae_version.txt`). This page describes the workflow and the files it produces, so you can run a small version locally or reproduce the study on a cluster.
 
 All benchmark data are **simulated** (the simulator is calibrated to GTEx v11 negative-binomial parameters, `scripts/gtex_calibrated_params.json`). Real-data analyses use the CLI chain in the [Tutorial](tutorial.md).
 
@@ -26,7 +26,7 @@ bsvae-benchmark summarize --results results/bench/results.tsv --by scenario_id,m
 Two options change what is being compared:
 
 - `--over-cluster-factor` (default 3) sets the number of GMM components: BSVAE is trained with the true module count of the scenario times this factor and post-processing merges back. By default the harness takes the count from the simulation (`--k-mode oracle`); `--k-mode elbo|stability` and the methods `bsvae_elbo_k` / `bsvae_stability_k` choose it from the data with one `bsvae-sweep-k` per dataset (see the [CLI reference](cli.md)); on real data choose it as in [Choosing K](hyperparameters.md#choosing-k).
-- `--no-normalize-input` turns off the per-feature z-scoring of the input that the harness applies before encoding (on by default for BSVAE methods; the same step is `--normalize-input` on `bsvae-train`).
+- `--no-normalize-input` turns off the per-feature z-scoring of the input that the harness applies before encoding (on by default for BSVAE methods, as on `bsvae-train`, which takes the same flag).
 
 ## 2. Methods
 
@@ -34,7 +34,7 @@ Two options change what is being compared:
 | --- | --- |
 | `bsvae_raw` | BSVAE with raw argmax-γ labels (no gene-coherence policy) |
 | `bsvae` | BSVAE with post-processing and the gene-coherence policy (the default workflow) |
-| `bsvae_hier` | `bsvae` trained with the hierarchical gene-to-isoform loss (`--hier-strength`) |
+| `bsvae_hier` | BSVAE trained with the hierarchical gene-to-isoform loss (`--hier-strength 0.05`, gene-grouped batches), scored on raw labels without gene coherence; compare it with `bsvae_raw`. Deprecated: `run_grid` warns when it is requested, and it will be removed. To benchmark the hierarchical loss, run `bsvae` and `bsvae_raw` with `--hier-strength 0.05 --isoform-stratified` in a separate output directory |
 | `bsvae_isoform` | the isoform-specific residual scan; scored on switched-isoform recall and precision |
 | `wgcna_raw`, `wgcna` | WGCNA without and with the same gene-coherence policy |
 | `wgcna_k<N>` | WGCNA's network cut into N clusters by spectral clustering of the TOM (a resolution-matched comparison) |
@@ -141,21 +141,33 @@ mc = pd.read_csv("06_collect/_m/matched_coverage_all.tsv.gz", sep="\t",
 
 ## 7. Headline results
 
-Means over 10 replicates and the 24 isoform scenarios of the study (`recovery_isoform`) or the gene-level grid (`recovery_gene`), BSVAE trained for 150 epochs. These are simulation results, shown to illustrate the outputs and not as a claim about real data.
+Means over 10 replicates and the 24 isoform scenarios of the study (`recovery_isoform`) or the 6 scenarios of the gene-level grid (`recovery_gene`), 12 planted modules and 150 samples in every scenario, BSVAE trained for 150 epochs. These are simulation results, shown to illustrate the outputs and not as a claim about real data.
 
 | Scenario family | Method | `ari_all` | `ari_assigned` | grey fraction |
 | --- | --- | --- | --- | --- |
 | `recovery_gene` | `bsvae` | 0.750 | 0.847 | 0.054 |
+| | `bsvae_stability_k` | 0.743 | 0.842 | 0.059 |
+| | `bsvae_elbo_k` | 0.713 | 0.946 | 0.169 |
 | | `wgcna` | 0.700 | 0.840 | 0.030 |
+| | `wgcna_k6` | 0.521 | 0.594 | 0.000 |
+| | `wgcna_k12` | 0.683 | 0.744 | 0.000 |
+| | `wgcna_k24` | 0.631 | 0.677 | 0.000 |
 | | `acorde` | 0.582 | 0.808 | 0.162 |
 | `recovery_isoform` | `bsvae` | 0.780 | 0.899 | 0.098 |
+| | `bsvae_stability_k` | 0.819 | 0.875 | 0.033 |
+| | `bsvae_elbo_k` | 0.647 | 0.946 | 0.220 |
 | | `bsvae_hier` | 0.734 | 0.849 | 0.104 |
 | | `bsvae_raw` | 0.704 | 0.819 | 0.098 |
 | | `wgcna` | 0.645 | 0.780 | 0.003 |
+| | `wgcna_k6` | 0.774 | 0.841 | 0.003 |
+| | `wgcna_k12` | 0.767 | 0.797 | 0.003 |
+| | `wgcna_k24` | 0.527 | 0.543 | 0.003 |
 | | `wgcna_raw` | 0.537 | 0.651 | 0.003 |
 | | `acorde` | 0.438 | 0.841 | 0.350 |
 
-`acorde` leaves 35% of transcripts unassigned, so its `ari_assigned` is not comparable. At matched coverage (ARI at acorde's unassigned fraction, `recovery_isoform`) the values are 0.960 for `bsvae` and 0.937 for `wgcna`; on the common support they are 0.950 (`bsvae`), 0.836 (`wgcna`) and 0.841 (`acorde`).
+`bsvae`, `bsvae_hier` and `bsvae_raw` train with three times the planted module count and merge back (`--k-mode oracle`), and `wgcna_k<N>` cuts WGCNA's network into a fixed N clusters (N = 12 is the planted count); `bsvae_stability_k`, `bsvae_elbo_k`, `wgcna` and `acorde` set their resolution from the data. On the isoform scenarios BSVAE's lead over WGCNA is 0.135 ARI against the dynamic tree cut and 0.013 against WGCNA cut at the planted resolution. Choosing K by assignment stability scored close to or above the planted count (0.743 against 0.750 on the gene-level grid, 0.819 against 0.780 on the isoform scenarios); choosing it by held-out ELBO left more features grey and scored lower on all features in both families.
+
+`acorde` leaves 35% of transcripts unassigned, so its `ari_assigned` is not comparable. At matched coverage (ARI at acorde's unassigned fraction, `recovery_isoform`) the values are 0.960 for `bsvae`, 0.937 for `wgcna` and 0.927 for `wgcna_k12`; on the common support they are 0.950 (`bsvae`), 0.901 (`wgcna_k12`), 0.836 (`wgcna`) and 0.841 (`acorde`).
 
 Reproducibility (ARI): across seeds 0.90 (0.92 with the coherence policy); across donor bootstraps 0.79 (0.81) against 0.72 for WGCNA; across cohorts 0.82 (0.86) against 0.55; with a partially changed tissue 0.61 (0.64) against 0.41.
 
