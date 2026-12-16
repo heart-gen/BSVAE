@@ -333,3 +333,36 @@ def test_run_grid_data_driven_k_shares_one_sweep(tmp_path):
         assert (run_dir / "methods" / m / "seed_0" / "modules.csv").exists()
         p = json.loads((run_dir / "methods" / m / "seed_0" / "metrics.json").read_text())["params"]
         assert p["n_modules_oracle"] == 3 and p["selected_k"] == p["n_modules_expected"]
+
+
+def test_bsvae_hier_is_deprecated(tmp_path):
+    import warnings
+
+    from bsvae.benchmark.harness import is_known_method, run_grid, warn_deprecated_methods
+    from bsvae.simulation.scenario import write_isoform_starter_config
+
+    assert is_known_method("bsvae_hier")            # still runs, to reproduce earlier results
+    with pytest.warns(FutureWarning, match="bsvae_hier is deprecated"):
+        assert warn_deprecated_methods(["bsvae", "bsvae_hier", "bsvae_hier"]) == ["bsvae_hier"]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert warn_deprecated_methods(["bsvae", "bsvae_raw", "wgcna", "wgcna_k12"]) == []
+    cfg = tmp_path / "iso.json"
+    write_isoform_starter_config(cfg)
+    with pytest.warns(FutureWarning, match="gene-coherence step"):
+        df = run_grid(cfg, tmp_path / "out", methods=["bsvae_raw", "bsvae_hier"], scenario_ids=["none"])
+    assert df.empty
+
+
+def test_confounding_script_default_methods_exclude_deprecated():
+    import importlib.util
+    from pathlib import Path
+
+    from bsvae.benchmark.harness import DEPRECATED_METHODS
+
+    path = Path(__file__).resolve().parents[1] / "scripts" / "benchmark_confounding.py"
+    spec = importlib.util.spec_from_file_location("benchmark_confounding", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    methods = mod.parse_args([]).methods.split(",")
+    assert not set(methods) & set(DEPRECATED_METHODS)

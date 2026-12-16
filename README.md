@@ -303,7 +303,7 @@ bsvae-benchmark summarize --results results/bench/results.tsv --by scenario_id,m
 
 `run` is resumable and can be split across a cluster with `--rep-ids` and `--scenario-ids`; `--method-timeout` (default 7,200 s) bounds the external acorde and TWN processes. By default the BSVAE methods train with `--over-cluster-factor` (default 3) times the planted module count (`--k-mode oracle`); `--k-mode elbo|stability` chooses K from the data instead, with one `bsvae-sweep-k` per dataset over `--k-grid`.
 
-Methods: `bsvae`, `bsvae_raw`, `bsvae_coherent`, `bsvae_hier`, `bsvae_consensus`, `bsvae_isoform`, `bsvae_regressed`, `bsvae_elbo_k`, `bsvae_stability_k`, `wgcna`, `wgcna_raw`, `wgcna_coherent`, `wgcna_signed`, `wgcna_unsigned`, `wgcna_regressed`, `wgcna_k<N>` (WGCNA's network cut into N clusters, for a resolution-matched comparison), `acorde`, `twn`, `usage_network`, `ica` and `nmf`; see [Benchmarking](https://bsvae.readthedocs.io/en/latest/benchmarking.html) for what each one is.
+Methods: `bsvae`, `bsvae_raw`, `bsvae_coherent`, `bsvae_hier` (deprecated), `bsvae_consensus`, `bsvae_isoform`, `bsvae_regressed`, `bsvae_elbo_k`, `bsvae_stability_k`, `wgcna`, `wgcna_raw`, `wgcna_coherent`, `wgcna_signed`, `wgcna_unsigned`, `wgcna_regressed`, `wgcna_k<N>` (WGCNA's network cut into N clusters, for a resolution-matched comparison), `acorde`, `twn`, `usage_network`, `ica` and `nmf`; see [Benchmarking](https://bsvae.readthedocs.io/en/latest/benchmarking.html) for what each one is.
 
 In the companion study (24 transcript-level scenarios with 12 planted modules, 10 replicates, 150 samples), mean all-feature ARI was:
 

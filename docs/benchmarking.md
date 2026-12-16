@@ -34,7 +34,7 @@ Two options change what is being compared:
 | --- | --- |
 | `bsvae_raw` | BSVAE with raw argmax-γ labels (no gene-coherence policy) |
 | `bsvae` | BSVAE with post-processing and the gene-coherence policy (the default workflow) |
-| `bsvae_hier` | BSVAE trained with the hierarchical gene-to-isoform loss (`--hier-strength 0.05`, gene-grouped batches), scored on raw labels without gene coherence; compare it with `bsvae_raw` |
+| `bsvae_hier` | BSVAE trained with the hierarchical gene-to-isoform loss (`--hier-strength 0.05`, gene-grouped batches), scored on raw labels without gene coherence; compare it with `bsvae_raw`. Deprecated: `run_grid` warns when it is requested, and it will be removed. To benchmark the hierarchical loss, run `bsvae` and `bsvae_raw` with `--hier-strength 0.05 --isoform-stratified` in a separate output directory |
 | `bsvae_isoform` | the isoform-specific residual scan; scored on switched-isoform recall and precision |
 | `wgcna_raw`, `wgcna` | WGCNA without and with the same gene-coherence policy |
 | `wgcna_k<N>` | WGCNA's network cut into N clusters by spectral clustering of the TOM (a resolution-matched comparison) |

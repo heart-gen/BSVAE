@@ -13,6 +13,7 @@ import json
 import logging
 import re
 import time
+import warnings
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence
 
@@ -46,6 +47,26 @@ _WGCNA_K = re.compile(r"^wgcna_k(\d+)$")
 
 def is_known_method(method: str) -> bool:
     return method in KNOWN_METHODS or bool(_WGCNA_K.match(method))
+
+
+# Deprecated methods still run, so that earlier results can be reproduced, but ``run_grid`` warns.
+DEPRECATED_METHODS: Dict[str, str] = {
+    "bsvae_hier": (
+        "bsvae_hier is deprecated and will be removed: it trains with the hierarchical loss "
+        "(--hier-strength 0.05) but is scored without the gene-coherence step that bsvae applies, so a "
+        "bsvae_hier - bsvae difference mixes the two. To benchmark the hierarchical loss, run bsvae and "
+        "bsvae_raw with --hier-strength 0.05 --isoform-stratified in a separate output directory."
+    ),
+}
+
+
+def warn_deprecated_methods(methods: Iterable[str]) -> List[str]:
+    """Issue a FutureWarning (and a log warning) for each deprecated method requested; return them."""
+    found = [m for m in dict.fromkeys(methods) if m in DEPRECATED_METHODS]
+    for m in found:
+        warnings.warn(DEPRECATED_METHODS[m], FutureWarning, stacklevel=3)
+        logger.warning(DEPRECATED_METHODS[m])
+    return found
 # Gene coherence is the default annotation policy whenever the scenario has transcript structure:
 # ``bsvae`` / ``wgcna`` apply it, ``bsvae_raw`` / ``wgcna_raw`` do not, ``*_coherent`` are explicit aliases.
 COHERENT_DEFAULT = {"bsvae": True, "bsvae_raw": False, "bsvae_coherent": True, "bsvae_regressed": True,
@@ -456,6 +477,7 @@ def run_grid(
     unknown = [m for m in methods if not is_known_method(m)]
     if unknown:
         raise ValueError(f"Unknown method(s): {unknown}; choose from {KNOWN_METHODS} or wgcna_k<N>")
+    warn_deprecated_methods(methods)
     if any(m.startswith("wgcna") for m in methods) and not wgcna_available():
         logger.warning("WGCNA (Rscript + WGCNA package) not available; its rows will be marked skipped")
 
