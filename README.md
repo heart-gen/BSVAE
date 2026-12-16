@@ -201,7 +201,7 @@ bsvae-networks extract-modules --model-path results/iso1/final_k<K> \
   --output-dir results/iso1/modules
 ```
 
-The hierarchical gene-to-isoform loss (`--hier-strength`, with `--isoform-stratified`) is optional and left off here. In the benchmark study, `bsvae_hier` (`--hier-strength 0.05`) recovered the transcript-level modules less well than plain `bsvae` (ARI 0.73 against 0.78); if you use it, keep the strength near 0.05 (see [Hyperparameters](https://bsvae.readthedocs.io/en/latest/hyperparameters.html)).
+The hierarchical gene-to-isoform loss (`--hier-strength`, with `--isoform-stratified`) is optional and left off here. Its benchmark row (`bsvae_hier`, `--hier-strength 0.05`) was scored without the gene-coherence step that `bsvae` applies, so the two rows differ in more than the loss. Against BSVAE also scored without coherence (`bsvae_raw`), the hierarchical loss raised transcript-level ARI from 0.70 to 0.73; the coherence step alone raised it to 0.78. The two together have not been benchmarked. If you use it, keep the strength near 0.05 (see [Hyperparameters](https://bsvae.readthedocs.io/en/latest/hyperparameters.html)).
 
 `results/iso1/modules/` now holds `modules.csv` (gene-coherent assignments, grey is `-1`), `modules_raw.csv`, `gene_coherence.csv`, `isoform_specific.csv`, `eigengenes.csv`, `kME.csv` and `gamma.npz`. Score the modules against the simulator's truth:
 

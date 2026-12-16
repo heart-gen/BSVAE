@@ -266,7 +266,7 @@ bsvae-sweep-k transcripts_v1 \
   --checkpoint-every 25 --no-progress-bar
 ```
 
-The selected model is retrained under `results/transcripts_v1/final_k<K>/`. The hierarchical gene-to-isoform loss (`--hier-strength` with `--isoform-stratified`) is optional and is not used here: in the benchmark study `bsvae_hier` (`--hier-strength 0.05`) recovered transcript-level modules less well than plain `bsvae` (ARI 0.73 against 0.78). If you use it, keep the strength near 0.05 ([Hyperparameters](hyperparameters.md)).
+The selected model is retrained under `results/transcripts_v1/final_k<K>/`. The hierarchical gene-to-isoform loss (`--hier-strength` with `--isoform-stratified`) is optional and is not used here. Its benchmark row (`bsvae_hier`, `--hier-strength 0.05`) was scored without the gene-coherence step that `bsvae` applies, so the two rows differ in more than the loss. Against BSVAE also scored without coherence (`bsvae_raw`), the hierarchical loss raised transcript-level ARI from 0.70 to 0.73; the coherence step alone raised it to 0.78. The two together have not been benchmarked. If you use it, keep the strength near 0.05 ([Hyperparameters](hyperparameters.md)).
 
 **2. Modules, networks and latents from the final model.**
 
