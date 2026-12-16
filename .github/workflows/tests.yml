@@ -31,6 +31,9 @@ jobs:
         run: |
           pipx install poetry
           pipx inject poetry "poetry-dynamic-versioning[plugin]"
+          # the lock has two versions each of nvidia-cublas and nvidia-cuda-nvrtc, which install into the same
+          # directory; installed in parallel they can leave mismatched libraries and torch segfaults on import
+          poetry config installer.parallel false
       - name: Install package with test dependencies
         run: poetry install --with dev --extras "anndata yaml"
       - name: Use pandas 3 (compatibility check)
