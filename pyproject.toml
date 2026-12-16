@@ -64,6 +64,7 @@ bsvae-networks = "bsvae.cli.networks:cli"
 bsvae-simulate = "bsvae.cli.simulate:cli"
 bsvae-sweep-k = "bsvae.cli.sweep_k:cli"
 bsvae-benchmark = "bsvae.cli.benchmark:cli"
+bsvae-calibrate = "bsvae.cli.calibrate:cli"
 
 [tool.poetry.group.dev.dependencies]
 pytest = ">=8.4.2,<10.0.0"

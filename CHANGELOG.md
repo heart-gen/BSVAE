@@ -4,6 +4,21 @@ Versions follow the git tags (`vX.Y.Z`). Benchmark results quoted here are simul
 
 ## Unreleased
 
+No default of an existing command or of the simulator changes in this release.
+
+### Added
+
+* `bsvae-calibrate`, which fits the count simulator to a real raw-count matrix and reports what to expect before any tuning. `fit` reads CSV/TSV/GCT (gzipped or not) or HDF5/h5ad counts, loading only the selected samples (`--samples`, `--exclude-samples`, `--max-samples`). It maps transcripts with `--tx2gene` for the transcript-level `nb_isoform_modules` family, filters at the simulated level and caps whole genes. It then writes a pre-tuning report: count-scale data summaries, direct estimates, data warnings, and the expected recovery (BSVAE and WGCNA assigned ARI, gene ARI, switch detection) at the data's sample size, co-expression strength and depth, looked up in a packaged reference table. The report warns when the data lies outside the benchmarked range. After that it fits the simulator by matching the same summaries on simulated counts (common random numbers, Levenberg-Marquardt) and writes `calibrated_config.json`, which `bsvae-simulate generate-grid` and `bsvae-benchmark run` take as is. The fit reports standard errors, misfits and weakly identified parameters, with optional bootstrap intervals and an opt-in simulation check of recovery at the fitted parameters (`--recovery-reps`). `report` re-grades a fit against another reference; `draws` samples plausible parameter sets around one or more fits as a scenario config; `build-reference` turns `bsvae-benchmark run` outputs into a reference table. The packaged reference is a starter table (31 draws per family, one replicate each, 100-500 samples, about 1,500 features) and the report says so. See [docs/cli.md](docs/cli.md#bsvae-calibrate).
+* Simulator generator keys `dispersion_intercept`, `dispersion_slope`, `dispersion_sd`, `dispersion_min`, `dispersion_max` (the heterogeneous dispersion trend, formerly constants) and `eta_clip` (the clip on the log mean, formerly 10). Their defaults are the old constants, so existing configs and seeds give byte-identical counts. `nb_sampler: inverse_cdf` (opt-in; default `numpy`) draws negative-binomial counts by inverse CDFs, so the same seed gives counts that move smoothly with the parameters. The calibration fit relies on it.
+
+### Removed
+
+* `scripts/calibrate_nb_from_gtex.py`, replaced by `bsvae-calibrate fit`. `scripts/gtex_calibrated_params.json` is kept as the record of where `DEFAULT_CONFIG` came from.
+
+### Known issues
+
+* The legacy GTEx calibration behind `DEFAULT_CONFIG` divided by library size twice. Its `baseline_log_mean` (2.64) is therefore on the log-CPM scale, about 14 reads per gene at a typical library, rather than log counts; its NB size θ was biased low; and `signal_scale` was fitted to an assumed within-module correlation of 0.45. On counts with known depth it returned 4.49 at 1x and 4.43 at 30x depth, where the true values were 4.99 and 8.37. Benchmarks run with the defaults were therefore simulated at shallow depth. The defaults are not changed here: a change waits for a pre-registered study over many calibrated parameter draws, confirmed on semi-synthetic data. To benchmark at real depth now, calibrate with `bsvae-calibrate fit` and use its config.
+
 ### Changed
 
 * `bsvae-train` and `bsvae-sweep-k` now z-score each feature profile across samples before encoding by default; `--no-normalize-input` turns it off and restores the earlier default. The benchmark harness and the benchmark study's real-data analysis always trained this way (`bsvae.benchmark.runners.BSVAE_DEFAULTS`). `--normalize-input` is still accepted, so existing commands behave as before; a run that relied on the old default without the flag now trains on standardised profiles. A saved model keeps the setting it was trained with. The Python API default (`GMMModuleVAE(normalize_input=False)`) is unchanged.

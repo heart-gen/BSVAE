@@ -1,0 +1,46 @@
+{
+  "label": "starter",
+  "created": "2026-12-16",
+  "bsvae_version": "0.0.0",
+  "sources": [
+    "bench_gene",
+    "bench_iso"
+  ],
+  "families": {
+    "nb_isoform_modules": 31,
+    "nb_latent_modules": 31
+  },
+  "methods": [
+    "bsvae",
+    "wgcna"
+  ],
+  "metrics": [
+    "ari_assigned",
+    "nmi_assigned",
+    "gene_ari",
+    "split_detection_rate",
+    "false_split_rate"
+  ],
+  "lookup_keys": {
+    "nb_latent_modules": [
+      "log_n_samples",
+      "knn_r",
+      "log_mean_mean"
+    ],
+    "nb_isoform_modules": [
+      "log_n_samples",
+      "knn_r",
+      "log_mean_mean",
+      "mean_isoforms"
+    ]
+  },
+  "summary_settings": {
+    "top_k": 10,
+    "knn_candidates": 1000,
+    "knn_queries": 500,
+    "n_pcs": 5,
+    "size_factors": "median_ratio",
+    "expression": "log2(median-ratio normalised CPM-scale + 1)"
+  },
+  "notes": "Starter table: 31 Latin-hypercube draws per family (nb_latent_modules, nb_isoform_modules) at about 1,500 features, n_samples in {100,150,300,500}, baseline_log_mean spanning the legacy CPM-scale depth (about 2.6) to count-scale depth (about 7). One seed per draw; built locally. To be replaced by the pre-registered Quest study (at least 200 draws)."
+}

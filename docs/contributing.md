@@ -9,7 +9,7 @@
 - `src/bsvae/simulation/`: gene- and transcript-level simulators and the grey-aware metrics
 - `src/bsvae/benchmark/`: the benchmark harness, comparison methods and the packaged R scripts (`wgcna.R`, `acorde.R`, `twn.R`)
 - `src/bsvae/utils/`: datasets, training loops, I/O, tx2gene handling, isoform calls, covariate regression
-- `scripts/`: benchmark and calibration scripts (see [Benchmarking](benchmarking.md))
+- `scripts/`: benchmark scripts (see [Benchmarking](benchmarking.md))
 - `tests/`: unit tests
 
 ## Development setup
