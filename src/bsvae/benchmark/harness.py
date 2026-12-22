@@ -53,6 +53,33 @@ OVER_CLUSTER_METHODS = ("bsvae", "bsvae_raw", "bsvae_coherent", "bsvae_consensus
                         "bsvae_elbo_k", "bsvae_stability_k", "bsvae_bootstrap_k")
 
 
+# ``<method>_c<N>``: a BSVAE method trained with exactly N GMM components whatever the module count;
+# ``<method>_fpc<M>``: one component per M features, at least 20 (``MIN_OVER_CLUSTER_K``). Both ignore the
+# planted count and the run's ``over_cluster_factor``, so they are data-free defaults for the component count
+# (the K-default study), and run under their own output directory.
+_FIXED_COMPONENTS = re.compile(r"^(?P<base>[a-z_]+?)_(?P<kind>c|fpc)(?P<n>\d+)$")
+FIXED_COMPONENT_METHODS = ("bsvae", "bsvae_raw", "bsvae_coherent", "bsvae_regressed")
+
+
+def split_fixed_components(method: str) -> Tuple[str, Optional[str], Optional[int]]:
+    """``(base method, "c" or "fpc", N)`` for ``<method>_c<N>`` / ``<method>_fpc<M>``; ``(method, None, None)``
+    for any other name."""
+    m = _FIXED_COMPONENTS.match(method)
+    if not m or m.group("base") not in FIXED_COMPONENT_METHODS or int(m.group("n")) <= 0:
+        return method, None, None
+    return m.group("base"), m.group("kind"), int(m.group("n"))
+
+
+def fixed_component_count(kind: str, n: int, n_features: int) -> int:
+    """Components a ``_c<N>`` / ``_fpc<M>`` row trains on a dataset with ``n_features`` features."""
+    from bsvae.benchmark.runners import MIN_OVER_CLUSTER_K
+    if kind == "c":
+        return int(n)
+    if kind == "fpc":
+        return int(max(MIN_OVER_CLUSTER_K, round(int(n_features) / int(n))))
+    raise ValueError(f"unknown component rule {kind!r}")
+
+
 def split_over_cluster(method: str) -> Tuple[str, Optional[float]]:
     """``(base method, factor)`` for ``<method>_oc<F>``; ``(method, None)`` for any other name."""
     m = _OVER_CLUSTER.match(method)
@@ -66,7 +93,7 @@ def split_over_cluster(method: str) -> Tuple[str, Optional[float]]:
 
 def is_known_method(method: str) -> bool:
     base, factor = split_over_cluster(method)
-    if factor is not None:
+    if factor is not None or split_fixed_components(method)[1] is not None:
         return True
     return method in KNOWN_METHODS or bool(_WGCNA_K.match(method))
 
@@ -98,7 +125,7 @@ COHERENT_DEFAULT = {"bsvae": True, "bsvae_raw": False, "bsvae_coherent": True, "
 
 
 def _coherent(method: str) -> bool:
-    method = split_over_cluster(method)[0]
+    method = split_fixed_components(split_over_cluster(method)[0])[0]
     return COHERENT_DEFAULT.get(method, bool(_WGCNA_K.match(method)))
 
 
@@ -141,6 +168,9 @@ def load_truth(run_dir: str | Path) -> Dict:
         out["tx2gene"] = dict(zip(t["transcript_id"].astype(str), t["gene_id"].astype(str)))
         g = pd.read_csv(truth / "modules_gene.csv")
         out["truth_gene"] = dict(zip(g["gene_id"].astype(str), g["module"].astype(int)))
+    pm = truth / "postmortem_latents.tsv.gz"
+    if pm.exists():
+        out["postmortem_latents"] = pd.read_csv(pm, sep="\t").set_index("sample_id")
     sw = truth / "switch_table.tsv.gz"
     if sw.exists():
         out["switch_table"] = pd.read_csv(sw, sep="\t")
@@ -180,6 +210,24 @@ def _own_module_kme(expr: pd.DataFrame, labels: pd.Series) -> np.ndarray:
     return out
 
 
+def nuisance_factors(truth: Dict, sample_ids) -> Optional[pd.DataFrame]:
+    """The scenario's injected nuisance factors per sample (hidden degradation axes, batch when it varies), in
+    ``sample_ids`` order; None when there are none."""
+    ids = [str(s) for s in sample_ids]
+    parts = []
+    lat = truth.get("postmortem_latents")
+    if lat is not None:
+        lat = lat.copy(); lat.index = lat.index.astype(str)
+        parts.append(lat.reindex(ids))
+    cov_path = truth.get("covariates_path")
+    if cov_path is not None and Path(cov_path).exists():
+        cov = pd.read_csv(cov_path, sep="\t", index_col=0)
+        cov.index = cov.index.astype(str)
+        if "batch" in cov and cov["batch"].nunique() > 1:
+            parts.append(("b" + cov["batch"].astype(int).astype(str)).rename("batch").to_frame().reindex(ids))
+    return pd.concat(parts, axis=1) if parts else None
+
+
 def evaluate_run(truth: Dict, result: MethodResult) -> Dict[str, float]:
     """Score a MethodResult against loaded truth; NaN metrics when not ok."""
     if result.status != "ok":
@@ -212,6 +260,13 @@ def evaluate_run(truth: Dict, result: MethodResult) -> Dict[str, float]:
             metrics.update(coverage_metrics(t, p, _own_module_kme(truth["expr"], pred.loc[common])))
         except Exception as exc:  # noqa: BLE001
             logger.warning("coverage metrics failed: %s", exc)
+        nuis = nuisance_factors(truth, truth["expr"].columns)
+        if nuis is not None:
+            try:
+                from bsvae.simulation.metrics import artefact_metrics
+                metrics.update(artefact_metrics(truth["expr"], t, p, list(common), nuis))
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("artefact metrics failed: %s", exc)
     if "tx2gene" in truth:
         metrics.update(
             gene_level_metrics(
@@ -293,6 +348,10 @@ def run_one(
     oc_kwargs: Dict = {} if over_cluster_factor is None else {"over_cluster_factor": over_cluster_factor}
     if oc_factor is not None:
         oc_kwargs["min_components"] = 0
+    fc_kind: Optional[str] = None
+    fc_n: Optional[int] = None
+    if oc_factor is None:
+        method, fc_kind, fc_n = split_fixed_components(method)
     tmo = {"timeout_s": int(method_timeout)} if method_timeout else {}
     truth = load_truth(run_dir)
     expr = pd.read_csv(truth["expr_path"], sep="\t", index_col=0)
@@ -319,8 +378,14 @@ def run_one(
     out_dir = run_dir / "methods" / name / f"seed_{seed}"
     out_dir.mkdir(parents=True, exist_ok=True)
     n_modules = int(truth["metadata"]["summary"].get("n_modules", truth["metadata"]["parameters"].get("n_modules", 20)))
+    fixed_components: Optional[int] = None
+    if fc_kind is not None:
+        # Exactly this many components: run_bsvae's over_cluster_k(C, 1, minimum 0) returns C.
+        fixed_components = fixed_component_count(fc_kind, fc_n, expr.shape[0])
+        n_modules = fixed_components
+        oc_kwargs = {"over_cluster_factor": 1.0, "min_components": 0}
     k_select: Dict = {}
-    if method_base in ("bsvae", "bsvae_coherent") and k_mode != "oracle":
+    if method_base in ("bsvae", "bsvae_coherent") and k_mode != "oracle" and fixed_components is None:
         from bsvae.benchmark.kselect import (K_GRID_DEFAULT, STABILITY_REPS_DEFAULT, SWEEP_EPOCHS_DEFAULT,
                                              SWEEP_RESAMPLE, run_sweep, select_k)
         allcfg = dict(bsvae_cfg or {})
@@ -449,15 +514,19 @@ def run_one(
         result.params = {**result.params, **k_select}
     if oc_factor is not None:
         result.params = {**result.params, "over_cluster_factor": oc_factor}
+    if fixed_components is not None:
+        result.params = {**result.params, "component_rule": fc_kind, "component_rule_n": fc_n}
     if _coherent(method):
         result = _apply_coherence(result, expr, truth, post_cfg, out_dir)
     metrics = evaluate_run(truth, result) if result.status == "ok" else {}
     if k_select:
         metrics = {**metrics, "k_mode": k_mode, "selected_k": k_select["selected_k"], "k_elbo": k_select["k_elbo"],
                    "k_stability": k_select.get("k_stability"), "stability_ari_at_k": k_select.get("stability_ari_at_k"),
-                   "val_elbo_range": k_select["val_elbo_range"]}
+                   "val_elbo_range": k_select["val_elbo_range"], "sweep_runtime_s": k_select.get("sweep_runtime_s")}
     if oc_factor is not None:
         metrics = {**metrics, "over_cluster_factor": oc_factor}
+    if fixed_components is not None:
+        metrics = {**metrics, "component_rule": fc_kind, "component_rule_n": fc_n, "fixed_components": fixed_components}
     if result.labels is not None:
         pd.DataFrame({"feature_id": result.labels.index, "module": result.labels.values}).to_csv(
             out_dir / "modules.csv", index=False,
@@ -508,7 +577,8 @@ def run_grid(
     methods = [m for m in methods]
     unknown = [m for m in methods if not is_known_method(m)]
     if unknown:
-        raise ValueError(f"Unknown method(s): {unknown}; choose from {KNOWN_METHODS} or wgcna_k<N>")
+        raise ValueError(f"Unknown method(s): {unknown}; choose from {KNOWN_METHODS}, wgcna_k<N>, or a BSVAE method "
+                         "with _oc<F>, _c<N> or _fpc<M>")
     warn_deprecated_methods(methods)
     if any(m.startswith("wgcna") for m in methods) and not wgcna_available():
         logger.warning("WGCNA (Rscript + WGCNA package) not available; its rows will be marked skipped")

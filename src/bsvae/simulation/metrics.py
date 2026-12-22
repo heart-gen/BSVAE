@@ -329,6 +329,76 @@ def evaluate_labels(labels_true, labels_pred) -> Dict[str, float]:
     return out
 
 
+def _association(eig: np.ndarray, nuisance: "pd.DataFrame") -> float:
+    """Largest association of one eigengene with the nuisance columns: |Pearson r| for numeric columns,
+    the correlation ratio (sqrt of the between-group share of variance) for categorical ones."""
+    import pandas as pd
+
+    best = 0.0
+    e = np.asarray(eig, dtype=float)
+    if not np.isfinite(e).all() or e.std() == 0:
+        return float("nan")
+    for c in nuisance.columns:
+        col = nuisance[c]
+        if pd.api.types.is_numeric_dtype(col) and col.nunique() > 2:
+            x = col.to_numpy(dtype=float)
+            if x.std() > 0:
+                best = max(best, abs(float(np.corrcoef(e, x)[0, 1])))
+        elif col.nunique() > 1:
+            groups = pd.Series(e).groupby(col.astype(str).to_numpy())
+            between = float((groups.size() * (groups.mean() - e.mean()) ** 2).sum())
+            best = max(best, float(np.sqrt(between / (((e - e.mean()) ** 2).sum()))))
+    return best
+
+
+def artefact_metrics(
+    expr: "pd.DataFrame",
+    labels_true,
+    labels_pred,
+    feature_ids: Sequence[str],
+    nuisance: "pd.DataFrame",
+    *,
+    min_assoc: float = 0.5,
+    max_jaccard: float = 0.5,
+) -> Dict[str, float]:
+    """
+    Predicted modules that follow a nuisance factor (degradation, batch) instead of a planted module.
+
+    ``nuisance`` is samples × factors in the column order of ``expr`` (numeric factors such as the
+    hidden degradation axes; categorical ones such as batch). A predicted module is *nuisance-linked*
+    when its eigengene's association with any factor is at least ``min_assoc`` (|r|, or the correlation
+    ratio for a categorical factor), and an *artefact* when it is also no planted module: its best
+    Jaccard overlap with every planted module is below ``max_jaccard``. Returns the counts, the share of
+    features in artefact modules and the largest association of any module.
+    """
+    from bsvae.networks.postprocess import module_eigengenes
+
+    t = normalize_labels(labels_true)
+    p = normalize_labels(labels_pred)
+    fids = [str(f) for f in feature_ids]
+    eig = module_eigengenes(expr, p, fids)
+    nui = nuisance.reset_index(drop=True)
+    planted = {int(k): set(np.where(t == k)[0]) for k in np.unique(t) if k >= 0}
+    n_linked = n_art = 0
+    art_features = 0
+    max_assoc = 0.0
+    for k in eig.columns:
+        a = _association(eig[k].to_numpy(), nui)
+        if not np.isfinite(a):
+            continue
+        max_assoc = max(max_assoc, a)
+        if a < min_assoc:
+            continue
+        n_linked += 1
+        members = set(np.where(p == int(k))[0])
+        best_j = max((len(members & s) / len(members | s) for s in planted.values()), default=0.0)
+        if best_j < max_jaccard:
+            n_art += 1
+            art_features += len(members)
+    return {"n_nuisance_modules": float(n_linked), "n_artefact_modules": float(n_art),
+            "frac_artefact_features": float(art_features / max(len(p), 1)), "max_nuisance_assoc": float(max_assoc)}
+
+
 def gene_level_metrics(
     pred_tx: "Dict[str, int] | Sequence[int]",
     tx_ids: Sequence[str],

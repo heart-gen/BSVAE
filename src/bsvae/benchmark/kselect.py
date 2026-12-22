@@ -14,7 +14,9 @@ The chosen K is then over-clustered like any other expected module count (``over
 from __future__ import annotations
 
 import fcntl
+import json
 import logging
+import time
 from pathlib import Path
 from typing import Dict, Optional, Sequence, Tuple
 
@@ -73,8 +75,11 @@ def run_sweep(
         fcntl.flock(fh, fcntl.LOCK_EX)
         try:
             if not out.exists():
+                t0 = time.perf_counter()
                 _run(root, expr_path, tx2gene_path, train_cfg or {}, k_grid, sweep_epochs, stability_reps, seed,
                      no_cuda, resample)
+                if out.exists():
+                    _runtime_path(out).write_text(json.dumps({"runtime_s": round(time.perf_counter() - t0, 2)}))
         finally:
             fcntl.flock(fh, fcntl.LOCK_UN)
     if not out.exists():
@@ -111,6 +116,19 @@ def _run(root: Path, expr_path, tx2gene_path, train_cfg: Dict, k_grid, sweep_epo
     sweep_main(args)
 
 
+def _runtime_path(results_csv: Path) -> Path:
+    return Path(results_csv).with_name("sweep_runtime.json")
+
+
+def sweep_runtime(results_csv: str | Path) -> Optional[float]:
+    """Wall time in seconds of the sweep that wrote ``results_csv``; None if it was not recorded."""
+    p = _runtime_path(Path(results_csv))
+    try:
+        return float(json.loads(p.read_text())["runtime_s"])
+    except (OSError, ValueError, KeyError):
+        return None
+
+
 def select_k(results_csv: str | Path, k_mode: str) -> Tuple[int, Dict]:
     """K for ``k_mode`` from a sweep table, with the selections of both modes in the returned info.
 
@@ -121,6 +139,7 @@ def select_k(results_csv: str | Path, k_mode: str) -> Tuple[int, Dict]:
     t = t.sort_values("k").reset_index(drop=True)
     elbo_row = t.loc[t["val_elbo_mean"].idxmin()]
     info: Dict = {"k_grid": [int(k) for k in t["k"]], "k_elbo": int(elbo_row["k"]),
+                  "sweep_runtime_s": sweep_runtime(results_csv),
                   "val_elbo_range": float(t["val_elbo_mean"].max() - t["val_elbo_mean"].min())}
     stab = t["stability_ari_mean"] if "stability_ari_mean" in t else pd.Series(dtype=float)
     if stab.notna().any():

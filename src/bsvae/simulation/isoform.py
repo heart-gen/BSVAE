@@ -44,6 +44,7 @@ from bsvae.simulation.scenario import (
     _edge_truth,
     _latent_factors,
     _nb_observe,
+    _postmortem_truth,
     _signal_eta,
     spawn_streams,
 )
@@ -288,7 +289,8 @@ def simulate_isoform_counts(params: Dict, seed: int) -> ScenarioResult:
         confounding=str(params.get("confounding", "none")),
         dropout_mode=str(params.get("dropout_mode", "off")),
         dropout_target=float(params.get("dropout_target", 0.5)),
-        cond_feature_mask=cond_mask, rng_arm=ra, rng_noise=rn,
+        cond_feature_mask=cond_mask, rng_arm=ra, rng_noise=rn, seed=seed,
+        sample_seed=None if sample_seed is None else int(sample_seed), gene_of_feature=gene_of_tx,
     )
 
     ver = ".1" if bool(params.get("id_version", False)) else ""
@@ -399,6 +401,7 @@ def simulate_isoform_counts(params: Dict, seed: int) -> ScenarioResult:
         "module_sizes_tx": [int((tx_modules == k).sum()) for k in range(K)],
         "factor_corr": float(params.get("factor_corr", 0.3)),
     }
+    pm_truth = _postmortem_truth(obs, sample_ids, gene_metadata, metadata)
 
     return ScenarioResult(
         expr_features_x_samples=expr_gxs,
@@ -415,6 +418,7 @@ def simulate_isoform_counts(params: Dict, seed: int) -> ScenarioResult:
             "tx2gene.tsv": tx2gene,
             "modules_gene.csv": modules_gene,
             "switch_table.tsv.gz": switch_table,
+            **pm_truth,
         },
         counts_features_x_samples=counts_gxs,
     )

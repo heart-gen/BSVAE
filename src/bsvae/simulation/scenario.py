@@ -295,13 +295,19 @@ def _nb_observe(
     cond_feature_mask: Optional[np.ndarray],
     rng_arm: np.random.Generator,
     rng_noise: np.random.Generator,
+    seed: Optional[int] = None,
+    sample_seed: Optional[int] = None,
+    gene_of_feature: Optional[np.ndarray] = None,
 ) -> Dict:
     """
     Turn a signal log-mean (S × F) and per-feature baselines into log2-CPM.
 
     Adds (from the arm stream) gene-specific batch effects, a condition
     effect, cell-type composition effects and dropout; samples NB counts
-    (noise stream); then CPM-normalises and log2-transforms.
+    (noise stream); then CPM-normalises and log2-transforms. With
+    ``postmortem`` on, also adds degradation, age and sex effects from
+    streams of their own (``bsvae.simulation.postmortem``; needs ``seed``),
+    so the other streams draw the same values as without it.
     """
     n_samples, n_features = eta_signal.shape
     eta = eta_signal + alpha[None, :]
@@ -348,6 +354,17 @@ def _nb_observe(
             ct_signatures[c, markers] = rng_arm.normal(0.0, ct_effect_sd, size=markers.size)
         eta = eta + ct_fractions @ ct_signatures
 
+    from bsvae.simulation.postmortem import postmortem_effects, postmortem_level
+    pm = None
+    if postmortem_level(generator_cfg) != "none":
+        if seed is None:
+            raise ValueError("postmortem effects need the scenario seed")
+        pm = postmortem_effects(
+            n_samples, n_features, cfg=generator_cfg, condition=condition, batch=batch,
+            seed=int(seed), sample_seed=sample_seed, gene_of_feature=gene_of_feature,
+        )
+        eta = eta + pm["eta"]
+
     libsize = np.exp(rng_noise.normal(0.0, float(generator_cfg.get("libsize_log_sd", 0.364)), size=n_samples))
     mu = np.exp(np.clip(eta, -10, 10)) * libsize[:, None]
 
@@ -378,6 +395,8 @@ def _nb_observe(
     covariates = pd.DataFrame(
         {"condition": condition, "batch": batch, "libsize": libsize}
     )
+    if pm is not None:
+        covariates = pd.concat([covariates, pm["covariates"]], axis=1)
     return {
         "expr": expr,
         "counts": counts,
@@ -387,6 +406,7 @@ def _nb_observe(
         "batch_affected": affected,
         "beta_cond": beta_cond,
         "ct_fractions": ct_fractions,
+        "postmortem": pm,
     }
 
 
@@ -419,6 +439,19 @@ def normalize_counts(counts: np.ndarray, method: str = "median_ratio") -> np.nda
     else:
         raise ValueError(f"Unknown normalization: {method}")
     return np.log2(counts / size[:, None] + 1.0)
+
+
+def _postmortem_truth(obs: Dict, sample_ids: List[str], gene_metadata: pd.DataFrame, metadata: Dict) -> Dict[str, pd.DataFrame]:
+    """With ``postmortem`` on: the sensitivity column, the summary keys and the hidden-axes truth table."""
+    pm = obs.get("postmortem")
+    if pm is None:
+        return {}
+    gene_metadata["degradation_sensitivity"] = pm["sensitivity"]
+    metadata.update({k: v for k, v in pm["params"].items()})
+    metadata["n_degradation_affected"] = int((pm["sensitivity"] > 0).sum())
+    latents = pm["latents"].copy()
+    latents.insert(0, "sample_id", sample_ids)
+    return {"postmortem_latents.tsv.gz": latents}
 
 
 def _edge_truth(W: np.ndarray, memberships: List[set], module_members: Dict[int, List[int]], top_k: int) -> Dict[Tuple[int, int], float]:
@@ -531,7 +564,7 @@ def _simulate_counts(
     obs = _nb_observe(
         eta_signal, alpha, generator_cfg=generator_cfg, confounding=confounding,
         dropout_mode=dropout_mode, dropout_target=dropout_target,
-        cond_feature_mask=cond_mask, rng_arm=ra, rng_noise=rn,
+        cond_feature_mask=cond_mask, rng_arm=ra, rng_noise=rn, seed=seed,
     )
     expr_sxg = pd.DataFrame(obs["expr"], index=sample_ids, columns=feature_ids)
     expr_gxs = expr_sxg.T
@@ -607,6 +640,7 @@ def _simulate_counts(
         "dispersion_mode": generator_cfg.get("dispersion", "heterogeneous"),
         "n_batch_affected": int(len(obs["batch_affected"])),
     }
+    extra_truth = _postmortem_truth(obs, sample_ids, gene_metadata, metadata)
 
     return ScenarioResult(
         expr_features_x_samples=expr_gxs,
@@ -619,6 +653,7 @@ def _simulate_counts(
         gene_metadata=gene_metadata,
         metadata=metadata,
         modules_overlap=modules_overlap,
+        extra_truth=extra_truth,
         counts_features_x_samples=counts_gxs,
     )
 
@@ -708,6 +743,25 @@ def simulate_params(params: Dict, seed: int) -> ScenarioResult:
     raise ValueError(f"Unknown generator family: {family}")
 
 
+def apply_adjustment(result: ScenarioResult, params: Dict, seed: int) -> Optional[pd.DataFrame]:
+    """Apply the scenario's ``adjust`` setting to ``result`` in place (``bsvae.simulation.postmortem``);
+    returns the unadjusted features × samples matrix, or None when ``adjust`` is ``"none"``."""
+    from bsvae.simulation.postmortem import adjust_expression, adjust_level
+
+    level = adjust_level(params)
+    if level == "none":
+        return None
+    raw = result.expr_features_x_samples
+    gm = result.gene_metadata
+    sens = gm["degradation_sensitivity"].to_numpy(dtype=float) if "degradation_sensitivity" in gm else None
+    adj, info = adjust_expression(raw, result.covariates, result.counts_features_x_samples, level=level,
+                                  sensitivity=sens, seed=seed, cfg=params)
+    result.expr_features_x_samples = adj
+    result.expr_samples_x_features = adj.T
+    result.metadata.update(info)
+    return raw
+
+
 def generate_scenario(config: Dict, scenario_id: str, rep: int, outdir: str | Path, base_seed: int | None = None) -> Path:
     scenarios = dict(expand_scenarios(config))
     if scenario_id not in scenarios:
@@ -719,6 +773,7 @@ def generate_scenario(config: Dict, scenario_id: str, rep: int, outdir: str | Pa
     seed = seed0 + rep
 
     result = simulate_params(params, seed)
+    raw_expr = apply_adjustment(result, params, seed)
 
     base = Path(outdir) / "scenarios" / scenario_id / f"rep_{rep:03d}"
     (base / "expr").mkdir(parents=True, exist_ok=True)
@@ -730,6 +785,8 @@ def generate_scenario(config: Dict, scenario_id: str, rep: int, outdir: str | Pa
     cov_path = base / "covariates.tsv.gz"
 
     result.expr_features_x_samples.to_csv(expr_gxs_path, sep="\t", compression="gzip")
+    if raw_expr is not None:
+        raw_expr.to_csv(base / "expr" / "features_x_samples_raw.tsv.gz", sep="\t", compression="gzip")
     if result.counts_features_x_samples is not None and bool(outputs_cfg.get("emit_counts", True)):
         result.counts_features_x_samples.to_csv(base / "expr" / "counts_features_x_samples.tsv.gz",
                                                 sep="\t", compression="gzip")
