@@ -11,7 +11,7 @@ BSVAE is a PyTorch package for feature-level module discovery in omics data. The
 ## What The Package Provides
 
 - `bsvae-train` for training a two-phase GMM-VAE
-- `bsvae-sweep-k` for selecting the number of modules (`K`) with held-out validation and optional stability replicates
+- `bsvae-sweep-k` for selecting `K` by the stability of held-out assignments across seed replicates (or by held-out ELBO), then training the final model with 3 × `K` components
 - `bsvae-networks` for post-training network extraction, module extraction (with gene coherence and an isoform-specific residual scan at transcript level), targeted-gene tests, latent export, and latent analysis
 - `bsvae-simulate` for synthetic data generation, scenario-grid simulation, and module-recovery benchmarking
 - `bsvae-benchmark` for head-to-head runs of BSVAE, WGCNA, acorde, usage networks, ICA/NMF and TWN on simulated scenario grids
@@ -104,7 +104,7 @@ bsvae-train study1 \
 
 The four flags after `--n-modules` change `bsvae-train` defaults that differ from the benchmarked configuration: `--epochs` 100, `--warmup-epochs` 20, `--hidden-dims` `[512,256,128]` and `--beta` 1.0. The benchmark's other settings are the defaults: per-feature input normalisation, latent dimension 32, batch size 128, learning rate 5e-4, the entropy balance loss at strength 0.1 and separation strength 0.1. See [Hyperparameters](https://bsvae.readthedocs.io/en/latest/hyperparameters.html).
 
-Recommended production flow: train with a generous number of GMM components, about three times the number of modules you expect (at least 20; `--n-modules 36` above is three times an expected 12), and let `extract-modules` merge components whose eigengenes correlate (see [Choosing K](https://bsvae.readthedocs.io/en/latest/hyperparameters.html#choosing-k)). `bsvae-sweep-k` is an optional check of that component count by held-out ELBO and, with `--stability-reps`, by seed stability; it retrains the selected model so the steps below can start from it.
+Recommended production flow: train with a generous number of GMM components, about three times the number of modules you expect (at least 20; `--n-modules 36` above is three times an expected 12), and let `extract-modules` merge components whose eigengenes correlate (see [Choosing K](https://bsvae.readthedocs.io/en/latest/hyperparameters.html#choosing-k)). When you do not know that number, `bsvae-sweep-k` chooses `K` by seed stability (the default, `--stability-reps 3`; `--stability-reps 1` selects by held-out ELBO) and trains the final model with 3 × `K` components (at least 20), so the steps below can start from it. The selected `K` is the base of the over-clustering, not the module count.
 
 ```bash
 bsvae-sweep-k sweep1 \
@@ -117,15 +117,15 @@ bsvae-sweep-k sweep1 \
   --beta 2.0
 ```
 
-This writes sweep outputs under `results/sweep1/sweep_k/` and retrains the selected model under `results/sweep1/final_k<K>/`. `--final-epochs` defaults to `--sweep-epochs`, so set it to train the final model for the full 150 epochs.
+This writes sweep outputs under `results/sweep1/sweep_k/` and trains the final model under `results/sweep1/final_k<components>/`, where `<components>` is `final_n_components` in `sweep_summary.json` (48 for a selected `K` of 16). `--final-epochs` defaults to `--sweep-epochs`, so set it to train the final model for the full 150 epochs.
 
 Extract module assignments from the final model (post-processing adds a grey class, a minimum module size and eigengene merging):
 
 ```bash
 bsvae-networks extract-modules \
-  --model-path results/sweep1/final_k16 \
+  --model-path results/sweep1/final_k48 \
   --dataset data/expression.csv \
-  --output-dir results/sweep1/final_k16/modules \
+  --output-dir results/sweep1/final_k48/modules \
   --expr data/expression.csv \
   --soft-eigengenes
 ```
@@ -147,20 +147,20 @@ Export latents:
 
 ```bash
 bsvae-networks export-latents \
-  --model-path results/sweep1/final_k16 \
+  --model-path results/sweep1/final_k48 \
   --dataset data/expression.csv \
-  --output results/sweep1/final_k16/latents
+  --output results/sweep1/final_k48/latents
 ```
 
-This command writes `results/sweep1/final_k16/latents.npz` containing `mu`, `logvar`, `gamma`, and `feature_ids`.
+This command writes `results/sweep1/final_k48/latents.npz` containing `mu`, `logvar`, `gamma`, and `feature_ids`.
 
 Extract feature-feature networks:
 
 ```bash
 bsvae-networks extract-networks \
-  --model-path results/sweep1/final_k16 \
+  --model-path results/sweep1/final_k48 \
   --dataset data/expression.csv \
-  --output-dir results/sweep1/final_k16/networks \
+  --output-dir results/sweep1/final_k48/networks \
   --methods mu_cosine gamma_knn \
   --top-k 50
 ```
@@ -169,9 +169,9 @@ Run latent-space analysis:
 
 ```bash
 bsvae-networks latent-analysis \
-  --model-path results/sweep1/final_k16 \
+  --model-path results/sweep1/final_k48 \
   --dataset data/expression.csv \
-  --output-dir results/sweep1/final_k16/latent_analysis \
+  --output-dir results/sweep1/final_k48/latent_analysis \
   --kmeans-k 16 \
   --umap
 ```
@@ -186,15 +186,16 @@ bsvae-simulate init-config --output iso.json --isoform      # edit n_genes, n_mo
 bsvae-simulate generate-grid --config iso.json --outdir sim --reps 1 --base-seed 13
 SCEN=$(ls -d sim/scenarios/*/rep_000 | head -1)
 
-# 2. choose K, then retrain the selected model with the benchmarked settings
+# 2. choose K by seed stability, then train the final model with 3 x K components
+#    (at least 20) and the benchmarked settings
 #    (with --tx2gene the held-out split keeps each gene's isoforms together)
 bsvae-sweep-k iso1 --dataset $SCEN/expr/features_x_samples.tsv.gz \
-  --k-grid 12,18,24 --sweep-epochs 60 --stability-reps 2 --val-frac 0.1 \
+  --k-grid 4,6,8,12,16 --sweep-epochs 60 --val-frac 0.1 \
   --final-epochs 150 --warmup-epochs 30 --hidden-dims "[256,128]" --beta 2.0 \
   --tx2gene $SCEN/truth/tx2gene.tsv
 
 # 3. two outputs: gene-coherent modules and the isoform-specific residual scan
-bsvae-networks extract-modules --model-path results/iso1/final_k<K> \
+bsvae-networks extract-modules --model-path results/iso1/final_k<components> \
   --dataset $SCEN/expr/features_x_samples.tsv.gz --expr $SCEN/expr/features_x_samples.tsv.gz \
   --tx2gene $SCEN/truth/tx2gene.tsv --covariates $SCEN/covariates.tsv.gz \
   --loo-eigengene approx --max-target-corr 0.4 --soft-eigengenes \
@@ -253,7 +254,7 @@ bsvae-networks target-genes-combine \
 - `results/<name>/sweep_k/sweep_results.csv`
 - `results/<name>/sweep_k/sweep_summary.json`
 - `results/<name>/sweep_k/k<K>/rep_<rep>/...` per-sweep run outputs
-- `results/<name>/final_k<K>/...` for the selected K retrained on all features, for `--final-epochs` epochs (on by default; `--no-train-final` skips it)
+- `results/<name>/final_k<components>/...` for the final model on all features, with `max(--min-components, --over-cluster-factor × K)` components (default 3 × `K`, at least 20), for `--final-epochs` epochs (on by default; `--no-train-final` skips it)
 
 ## Simulation and Benchmarking
 

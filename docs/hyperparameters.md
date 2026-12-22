@@ -72,7 +72,9 @@ The active training workflow is configured through explicit CLI flags, primarily
 
 ## Choosing K
 
-`--n-modules` is the number of GMM components, not the final module count. Train with about three times the number of modules you expect (at least 20) and let `extract-modules` merge components whose eigengenes correlate; on the reference simulations this recovered small modules that a K equal to the true count absorbed into large ones, and raised ARI by 0.1–0.2. `bsvae-sweep-k` remains useful for picking the component count by held-out ELBO.
+`--n-modules` is the number of GMM components, not the final module count. Train with about three times the number of modules you expect (at least 20) and let `extract-modules` merge components whose eigengenes correlate; on the reference simulations this recovered small modules that a K equal to the true count absorbed into large ones, and raised ARI by 0.1–0.2.
+
+When the module count is unknown, `bsvae-sweep-k` chooses `K` by seed stability (the default, `--stability-reps 3`): the `K` whose held-out assignments agree best across replicates. That `K` is the base of the over-clustering, not an estimate of the module count. On the transcript-level reference simulations, which plant 12 modules, it was 4–8, and the final fit trains 3 × `K` components (at least 20; `--over-cluster-factor`, `--min-components`), as the benchmark's `bsvae_stability_k` row does. That row scored close to or above BSVAE given the planted count (see [Benchmarking](benchmarking.md)). Training the selected `K` as is (`--over-cluster-factor 1 --min-components 0`) is not recommended. Selecting by held-out ELBO (`--stability-reps 1`) left more features unassigned and scored lower in the benchmark.
 
 ## Practical Starting Points
 
@@ -132,4 +134,4 @@ bsvae-sweep-k sweep1 \
   --beta 2.0
 ```
 
-`--final-epochs` defaults to `--sweep-epochs`, so set it to train the selected model for the full 150 epochs. With transcript-level data, add `--tx2gene` so the held-out split keeps each gene's isoforms together.
+The final model trains 3 × the selected `K` components (at least 20). `--final-epochs` defaults to `--sweep-epochs`, so set it to train the final model for the full 150 epochs. With transcript-level data, add `--tx2gene` so the held-out split keeps each gene's isoforms together.

@@ -46,7 +46,7 @@ def test_sweep_k_end_to_end(toy_isoform_dataset, tmp_path):
         "sweep", "--dataset", expr, "--outdir", str(tmp_path), "--no-cuda", "--no-progress-bar",
         "--k-grid", "2,3", "--sweep-epochs", "4", "--warmup-epochs", "2", "--transition-epochs", "1",
         "--latent-dim", "4", "--hidden-dims", "[8]", "--batch-size", "4", "--val-frac", "0.25",
-        "--tx2gene", tx2gene, "--final-epochs", "3",
+        "--tx2gene", tx2gene, "--final-epochs", "3", "--stability-reps", "1",
     ])
     sweep_k.main(args)
     root = tmp_path / "sweep" / "sweep_k"
@@ -54,11 +54,54 @@ def test_sweep_k_end_to_end(toy_isoform_dataset, tmp_path):
     assert summary["selected_k"] in (2, 3)
     assert summary["selection_metric"] == "val_elbo"
     assert summary["gene_aware_split"] is True
+    # 24 features cap the over-clustering at one component per 25 features, so the selected K is trained as is.
+    assert summary["final_n_components"] == summary["selected_k"]
     res = pd.read_csv(root / "sweep_results.csv")
     assert list(res["k"]) == [2, 3]
     assert np.isfinite(res["val_elbo_mean"]).all()
-    final = tmp_path / "sweep" / f"final_k{summary['selected_k']}"
+    final = tmp_path / "sweep" / f"final_k{summary['final_n_components']}"
     assert (final / "model.pt").exists()
+
+
+def test_sweep_k_defaults_select_by_stability_and_over_cluster():
+    args = sweep_k.parse_args(["sweep", "--dataset", "x.csv"])
+    assert args.stability_reps == 3
+    assert args.over_cluster_factor == 3.0 and args.min_components == 20
+    assert args.train_final is True
+
+
+def test_sweep_k_default_run_trains_over_clustered_final(tmp_path):
+    rng = np.random.default_rng(1)
+    n_features, n_samples = 600, 10
+    centres = rng.normal(size=(3, n_samples))
+    rows = centres[np.arange(n_features) % 3] + 0.3 * rng.normal(size=(n_features, n_samples))
+    df = pd.DataFrame(rows.astype(np.float32), index=[f"g{i}" for i in range(n_features)],
+                      columns=[f"s{j}" for j in range(n_samples)])
+    expr = tmp_path / "expr.csv"
+    df.to_csv(expr)
+    args = sweep_k.parse_args([
+        "sweep", "--dataset", str(expr), "--outdir", str(tmp_path), "--no-cuda", "--no-progress-bar",
+        "--k-grid", "2,3", "--sweep-epochs", "2", "--warmup-epochs", "1", "--transition-epochs", "1",
+        "--latent-dim", "4", "--hidden-dims", "[8]", "--batch-size", "32", "--val-frac", "0.25",
+        "--final-epochs", "2",
+    ])
+    sweep_k.main(args)
+    summary = json.load(open(tmp_path / "sweep" / "sweep_k" / "sweep_summary.json"))
+    assert summary["selection_metric"] == "stability_ari" and summary["stability_reps"] == 3
+    # max(20, 3 x K) for K in {2, 3}; 600 features allow up to 24 components.
+    assert summary["final_n_components"] == 20
+    final = tmp_path / "sweep" / "final_k20"
+    assert (final / "model.pt").exists()
+    meta = json.load(open(final / "specs.json"))
+    assert meta["n_modules"] == 20 and meta["selected_k"] == summary["selected_k"]
+
+
+def test_sweep_k_final_components_follow_the_harness_rule():
+    from bsvae.benchmark.runners import over_cluster_k
+    assert over_cluster_k(6, 3.0, minimum=20, n_features=10_000) == 20
+    assert over_cluster_k(8, 3.0, minimum=20, n_features=10_000) == 24
+    assert over_cluster_k(16, 3.0, minimum=20, n_features=10_000) == 48
+    assert over_cluster_k(6, 1.0, minimum=0, n_features=10_000) == 6
 
 
 def test_sweep_k_stability_selection(toy_isoform_dataset, tmp_path):
@@ -117,4 +160,4 @@ def test_sweep_k_bootstrap_stability(toy_isoform_dataset, tmp_path):
 def test_sweep_k_default_resample_is_seed(toy_isoform_dataset, tmp_path):
     expr, _, _, _ = toy_isoform_dataset
     args = sweep_k.parse_args(["sweep", "--dataset", expr, "--outdir", str(tmp_path)])
-    assert args.stability_resample == "seed" and args.stability_reps == 1
+    assert args.stability_resample == "seed" and args.stability_reps == 3

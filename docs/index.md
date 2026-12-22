@@ -7,7 +7,7 @@ BSVAE is a CLI-first workflow for feature-level module discovery in omics data. 
 | Command | Purpose |
 | --- | --- |
 | `bsvae-train` | Train a `GMMModuleVAE` on a `features x samples` matrix |
-| `bsvae-sweep-k` | Select the number of modules with held-out validation and optional stability replicates |
+| `bsvae-sweep-k` | Select `K` by seed stability of held-out assignments (or held-out ELBO) and train the final model with 3 × `K` components |
 | `bsvae-networks` | Extract networks, modules (with gene coherence and the isoform-specific scan at transcript level), latents, targeted-gene tests and cross-cohort combination from a trained model |
 | `bsvae-simulate` | Generate synthetic datasets (gene- or transcript-level), build scenario grids, and score a trained model |
 | `bsvae-benchmark` | Run BSVAE, WGCNA, acorde, usage networks, ICA/NMF and TWN on a scenario grid with grey-aware and edge metrics |

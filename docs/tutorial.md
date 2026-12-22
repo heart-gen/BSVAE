@@ -43,7 +43,7 @@ Sanity checks:
 
 ## 3. Select The Number Of Modules
 
-`--n-modules` controls the number of Gaussian-mixture components in the prior. For real analyses, the recommended path is `bsvae-sweep-k`.
+`--n-modules` controls the number of Gaussian-mixture components in the prior. For real analyses, the recommended path is `bsvae-sweep-k`, which chooses `K` by seed stability and trains the final model with 3 × `K` components (at least 20); `extract-modules` then merges components whose eigengenes correlate (see [Choosing K](hyperparameters.md#choosing-k)).
 
 ```bash
 bsvae-sweep-k sweep_prod \
@@ -63,12 +63,13 @@ Key outputs:
 - `results/sweep_prod/sweep_k/sweep_results.csv`
 - `results/sweep_prod/sweep_k/sweep_summary.json`
 - per-K replicate directories under `results/sweep_prod/sweep_k/k<K>/rep_<rep>/`
-- final retrained model under `results/sweep_prod/final_k<K>/`
+- final model under `results/sweep_prod/final_k<components>/`, where `<components>` is `final_n_components` in `sweep_summary.json`
 
 Selection behavior:
 
+- with `--stability-reps > 1` (the default, 3), the best `K` is chosen by mean pairwise ARI on held-out features across seed replicates
 - with `--stability-reps 1`, the best `K` is chosen by held-out ELBO (reconstruction + β·KL)
-- with `--stability-reps > 1`, the best `K` is chosen by mean pairwise ARI on held-out features
+- the final model trains `max(--min-components, --over-cluster-factor × K)` components (default 3 × `K`, at least 20); the selected `K` is the base of the over-clustering, not the module count
 
 ## 4. Train A Final Model Directly
 
@@ -101,9 +102,9 @@ Useful flags to review for production runs:
 
 ```bash
 bsvae-networks extract-networks \
-  --model-path results/sweep_prod/final_k16 \
+  --model-path results/sweep_prod/final_k48 \
   --dataset data/expression.csv \
-  --output-dir results/sweep_prod/final_k16/networks \
+  --output-dir results/sweep_prod/final_k48/networks \
   --methods mu_cosine gamma_knn \
   --top-k 50
 ```
@@ -124,9 +125,9 @@ Outputs are sparse adjacency files such as:
 
 ```bash
 bsvae-networks extract-modules \
-  --model-path results/sweep_prod/final_k16 \
+  --model-path results/sweep_prod/final_k48 \
   --dataset data/expression.csv \
-  --output-dir results/sweep_prod/final_k16/modules \
+  --output-dir results/sweep_prod/final_k48/modules \
   --expr data/expression.csv \
   --soft-eigengenes
 ```
@@ -170,9 +171,9 @@ Use `modules.csv` for module biology (enrichment, eigengene–trait correlation,
 
 ```bash
 bsvae-networks export-latents \
-  --model-path results/sweep_prod/final_k16 \
+  --model-path results/sweep_prod/final_k48 \
   --dataset data/expression.csv \
-  --output results/sweep_prod/final_k16/latents
+  --output results/sweep_prod/final_k48/latents
 ```
 
 Saved arrays:
@@ -186,9 +187,9 @@ Saved arrays:
 
 ```bash
 bsvae-networks latent-analysis \
-  --model-path results/sweep_prod/final_k16 \
+  --model-path results/sweep_prod/final_k48 \
   --dataset data/expression.csv \
-  --output-dir results/sweep_prod/final_k16/latent_analysis \
+  --output-dir results/sweep_prod/final_k48/latent_analysis \
   --kmeans-k 16 \
   --umap
 ```
@@ -217,8 +218,8 @@ Benchmark a trained model against the ground truth:
 bsvae-simulate benchmark \
   --dataset data/sim_expr.csv \
   --ground-truth data/sim_truth.csv \
-  --model-path results/sweep_prod/final_k16 \
-  --output results/sweep_prod/final_k16/sim_metrics.json
+  --model-path results/sweep_prod/final_k48 \
+  --output results/sweep_prod/final_k48/sim_metrics.json
 ```
 
 Generate a publication-style scenario grid:
@@ -260,18 +261,18 @@ If you want covariate-adjusted isoform calls instead of a residualised input, ke
 ```bash
 bsvae-sweep-k transcripts_v1 \
   --dataset data/residualized_expression.tsv.gz \
-  --k-grid 16:64:8 --sweep-epochs 100 --stability-reps 3 --val-frac 0.1 --final-epochs 150 \
+  --k-grid 8,12,16,24,32,48,64 --sweep-epochs 100 --stability-reps 3 --val-frac 0.1 --final-epochs 150 \
   --warmup-epochs 30 --latent-dim 32 --hidden-dims "[256,128]" --batch-size 128 --lr 5e-4 \
   --beta 2.0 --tx2gene data/tx2gene.tsv \
   --checkpoint-every 25 --no-progress-bar
 ```
 
-The selected model is retrained under `results/transcripts_v1/final_k<K>/`. The hierarchical gene-to-isoform loss (`--hier-strength` with `--isoform-stratified`) is optional and is not used here. Its benchmark row (`bsvae_hier`, `--hier-strength 0.05`) was scored without the gene-coherence step that `bsvae` applies, so the two rows differ in more than the loss. Against BSVAE also scored without coherence (`bsvae_raw`), the hierarchical loss raised transcript-level ARI from 0.70 to 0.73; the coherence step alone raised it to 0.78. The two together have not been benchmarked. If you use it, keep the strength near 0.05 ([Hyperparameters](hyperparameters.md)).
+The final model trains 3 × the selected `K` components (at least 20) under `results/transcripts_v1/final_k<components>/`; the grid starts low because the stability `K` is the base of the over-clustering, not the module count. The hierarchical gene-to-isoform loss (`--hier-strength` with `--isoform-stratified`) is optional and is not used here. Its benchmark row (`bsvae_hier`, `--hier-strength 0.05`) was scored without the gene-coherence step that `bsvae` applies, so the two rows differ in more than the loss. Against BSVAE also scored without coherence (`bsvae_raw`), the hierarchical loss raised transcript-level ARI from 0.70 to 0.73; the coherence step alone raised it to 0.78. The two together have not been benchmarked. If you use it, keep the strength near 0.05 ([Hyperparameters](hyperparameters.md)).
 
 **2. Modules, networks and latents from the final model.**
 
 ```bash
-M=results/transcripts_v1/final_k<K>
+M=results/transcripts_v1/final_k<components>
 D=data/residualized_expression.tsv.gz
 
 bsvae-networks extract-modules --model-path $M --dataset $D --expr $D \
