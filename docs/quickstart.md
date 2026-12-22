@@ -28,7 +28,7 @@ Expected outputs in `results/pilot_run/`:
 
 ## 3. Recommended: Tune The Number Of Modules
 
-`--n-modules` sets the number of Gaussian-mixture components, not the final module count: post-processing in `extract-modules` merges components whose eigengenes correlate, so use about three times the number of modules you expect (at least 20). `bsvae-sweep-k` can pick the component count by held-out ELBO before a production run.
+`--n-modules` sets the number of Gaussian-mixture components, not the final module count: post-processing in `extract-modules` merges components whose eigengenes correlate, so use about three times the number of modules you expect (at least 20). When you do not know that number, `bsvae-sweep-k` chooses `K` by seed stability and trains the final model with 3 × `K` components (at least 20; see [Choosing K](hyperparameters.md#choosing-k)).
 
 ```bash
 bsvae-sweep-k sweep_pilot \
@@ -39,15 +39,15 @@ bsvae-sweep-k sweep_pilot \
   --val-frac 0.1
 ```
 
-This writes sweep artifacts under `results/sweep_pilot/sweep_k/` and retrains the selected model under `results/sweep_pilot/final_k<K>/`.
+This writes sweep artifacts under `results/sweep_pilot/sweep_k/` and trains the final model under `results/sweep_pilot/final_k<components>/`, where `<components>` is `final_n_components` in `sweep_summary.json` (3 × the selected `K`, at least 20).
 
 ## 4. Extract Networks
 
 ```bash
 bsvae-networks extract-networks \
-  --model-path results/sweep_pilot/final_k12 \
+  --model-path results/sweep_pilot/final_k24 \
   --dataset data/expression.csv \
-  --output-dir results/sweep_pilot/final_k12/networks \
+  --output-dir results/sweep_pilot/final_k24/networks \
   --methods mu_cosine
 ```
 
@@ -57,9 +57,9 @@ bsvae-networks extract-networks \
 
 ```bash
 bsvae-networks extract-modules \
-  --model-path results/sweep_pilot/final_k12 \
+  --model-path results/sweep_pilot/final_k24 \
   --dataset data/expression.csv \
-  --output-dir results/sweep_pilot/final_k12/modules \
+  --output-dir results/sweep_pilot/final_k24/modules \
   --expr data/expression.csv \
   --soft-eigengenes
 ```
@@ -95,9 +95,9 @@ Additional outputs:
 
 ```bash
 bsvae-networks export-latents \
-  --model-path results/sweep_pilot/final_k12 \
+  --model-path results/sweep_pilot/final_k24 \
   --dataset data/expression.csv \
-  --output results/sweep_pilot/final_k12/latents
+  --output results/sweep_pilot/final_k24/latents
 ```
 
 This writes `latents.npz` with `mu`, `logvar`, `gamma`, and `feature_ids`.
@@ -106,9 +106,9 @@ This writes `latents.npz` with `mu`, `logvar`, `gamma`, and `feature_ids`.
 
 ```bash
 bsvae-networks latent-analysis \
-  --model-path results/sweep_pilot/final_k12 \
+  --model-path results/sweep_pilot/final_k24 \
   --dataset data/expression.csv \
-  --output-dir results/sweep_pilot/final_k12/latent_analysis \
+  --output-dir results/sweep_pilot/final_k24/latent_analysis \
   --kmeans-k 12 \
   --umap
 ```

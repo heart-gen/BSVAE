@@ -7,13 +7,24 @@ bsvae-sweep-k NAME --dataset PATH [options]
 
 Selection
 ---------
-* ``--stability-reps 1`` (default): lowest held-out ELBO (reconstruction +
-  β·KL, without the regularisers, which are not comparable across K).
-* ``--stability-reps > 1``: highest mean pairwise ARI of hard assignments on
-  the held-out features across replicates; ties broken by held-out ELBO.
+* ``--stability-reps > 1`` (default 3): highest mean pairwise ARI of hard
+  assignments on the held-out features across seed replicates; ties broken
+  by held-out ELBO.
+* ``--stability-reps 1``: lowest held-out ELBO (reconstruction + β·KL,
+  without the regularisers, which are not comparable across K).
 
 The held-out split is on features; when ``--tx2gene`` is given it is on
 genes so sibling isoforms never straddle the split.
+
+Final fit
+---------
+The selected K is the base of the over-clustering, not the module count:
+the final model trains ``max(--min-components, --over-cluster-factor × K)``
+components (default 3 × K, at least 20; capped at one component per 25
+features), and ``bsvae-networks extract-modules`` merges components whose
+eigengenes correlate. This is the rule the benchmark harness uses
+(``bsvae.benchmark.runners.over_cluster_k``). ``--over-cluster-factor 1
+--min-components 0`` trains the selected K as is.
 """
 
 from __future__ import annotations
@@ -46,6 +57,8 @@ from bsvae.cli._common import (
     setup_logging,
     training_metadata,
 )
+from bsvae.benchmark.runners import MIN_OVER_CLUSTER_K as MIN_COMPONENTS
+from bsvae.benchmark.runners import OVER_CLUSTER_FACTOR, over_cluster_k
 from bsvae.utils.datasets import OmicsDataset
 from bsvae.utils.helpers import FormatterNoDuplicate, create_safe_directory, get_device, get_n_params, set_seed
 from bsvae.utils.modelIO import save_model
@@ -231,14 +244,22 @@ def parse_args(cli_args=None):
     p.add_argument("--k-grid", type=str, default="8,12,16,24,32",
                    help="Comma list or range start:end:step (default: 8,12,16,24,32).")
     p.add_argument("--sweep-epochs", type=int, default=60)
-    p.add_argument("--stability-reps", type=int, default=1,
-                   help="Number of training replicates per K for stability (default: 1).")
+    p.add_argument("--stability-reps", type=int, default=3,
+                   help="Training replicates per K (seeds). More than 1 selects K by the mean pairwise ARI of the "
+                        "held-out assignments across replicates; 1 selects K by held-out ELBO (default: 3).")
     p.add_argument("--stability-seed", type=int, default=13,
                    help="Base seed for stability replicates.")
     p.add_argument("--train-final", action="store_true", default=True,
-                   help="Retrain best K on full dataset after sweep.")
+                   help="Retrain on the full dataset after the sweep, with the selected K over-clustered "
+                        "(--over-cluster-factor, --min-components).")
     p.add_argument("--no-train-final", dest="train_final", action="store_false")
     p.add_argument("--final-epochs", type=int, default=None)
+    p.add_argument("--over-cluster-factor", type=float, default=OVER_CLUSTER_FACTOR,
+                   help="The final model trains this many times the selected K components; extract-modules merges "
+                        "them back (default: %(default)s).")
+    p.add_argument("--min-components", type=int, default=MIN_COMPONENTS,
+                   help="Fewest components the final model trains (default: %(default)s). "
+                        "--over-cluster-factor 1 --min-components 0 trains the selected K as is.")
     p.add_argument("--val-frac", type=float, default=0.1)
     p.add_argument("--val-seed", type=int, default=13)
 
@@ -340,11 +361,17 @@ def main(args):
         logger.info("Best K by held-out ELBO: K=%d (elbo=%.4f)", best.k, best.val_elbo_mean)
         metric = "val_elbo"
 
+    n_components = over_cluster_k(
+        best.k, args.over_cluster_factor, minimum=args.min_components, n_features=len(dataset.feature_ids),
+    )
     results_csv = os.path.join(sweep_root, "sweep_results.csv")
     _write_results_csv(results_csv, results)
     summary = {
         "selected_k": best.k,
         "selection_metric": metric,
+        "final_n_components": n_components,
+        "over_cluster_factor": args.over_cluster_factor,
+        "min_components": args.min_components,
         "k_grid": k_grid,
         "val_frac": args.val_frac,
         "val_seed": args.val_seed,
@@ -361,9 +388,10 @@ def main(args):
     # ----------------------------
     if args.train_final:
         final_k = best.k
-        final_dir = os.path.join(args.outdir, args.name, f"final_k{final_k}")
-        logger.info("Training final model on full dataset (K=%d) → %s", final_k, final_dir)
-        args.n_modules = int(final_k)
+        final_dir = os.path.join(args.outdir, args.name, f"final_k{n_components}")
+        logger.info("Training final model on full dataset (selected K=%d, %d components) → %s",
+                    final_k, n_components, final_dir)
+        args.n_modules = int(n_components)
         args._phase = "final"
         epochs = args.final_epochs if args.final_epochs is not None else args.sweep_epochs
         create_safe_directory(final_dir, logger=logger)

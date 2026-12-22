@@ -5,8 +5,8 @@ This page describes the current end-to-end workflow for typical CLI users.
 ## Recommended Workflow
 
 1. Prepare a `features x samples` matrix.
-2. Run `bsvae-sweep-k` to choose the number of modules.
-3. Use the retrained `final_k<K>` model for downstream analysis.
+2. Run `bsvae-sweep-k` to choose `K` by seed stability; it trains the final model with 3 × `K` components (at least 20).
+3. Use that `final_k<components>` model for downstream analysis.
 4. Extract networks, module assignments, and latent outputs.
 5. Use `bsvae-simulate` when you need synthetic benchmarking.
 
@@ -36,7 +36,7 @@ bsvae-sweep-k sweep1 \
 This creates:
 
 - sweep metrics in `results/sweep1/sweep_k/`
-- a final retrained model in `results/sweep1/final_k<K>/`
+- the final model in `results/sweep1/final_k<components>/`, where `<components>` is `final_n_components` in `sweep_summary.json`
 
 ## Post-Training Outputs
 
@@ -57,9 +57,9 @@ Sweep directories additionally contain:
 
 ```bash
 bsvae-networks extract-networks \
-  --model-path results/sweep1/final_k16 \
+  --model-path results/sweep1/final_k48 \
   --dataset data/expression.csv \
-  --output-dir results/sweep1/final_k16/networks \
+  --output-dir results/sweep1/final_k48/networks \
   --methods mu_cosine gamma_knn
 ```
 
@@ -69,9 +69,9 @@ Use `mu_cosine` when you want a graph based on latent-mean similarity. Use `gamm
 
 ```bash
 bsvae-networks extract-modules \
-  --model-path results/sweep1/final_k16 \
+  --model-path results/sweep1/final_k48 \
   --dataset data/expression.csv \
-  --output-dir results/sweep1/final_k16/modules \
+  --output-dir results/sweep1/final_k48/modules \
   --expr data/expression.csv \
   --soft-eigengenes
 ```
@@ -114,18 +114,18 @@ Export:
 
 ```bash
 bsvae-networks export-latents \
-  --model-path results/sweep1/final_k16 \
+  --model-path results/sweep1/final_k48 \
   --dataset data/expression.csv \
-  --output results/sweep1/final_k16/latents
+  --output results/sweep1/final_k48/latents
 ```
 
 Analyze:
 
 ```bash
 bsvae-networks latent-analysis \
-  --model-path results/sweep1/final_k16 \
+  --model-path results/sweep1/final_k48 \
   --dataset data/expression.csv \
-  --output-dir results/sweep1/final_k16/latent_analysis \
+  --output-dir results/sweep1/final_k48/latent_analysis \
   --kmeans-k 16 \
   --umap
 ```

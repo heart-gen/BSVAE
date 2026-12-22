@@ -80,7 +80,7 @@ Outputs:
 
 ## `bsvae-sweep-k`
 
-Run a held-out validation sweep over candidate `K` values and optionally retrain the selected model on the full dataset.
+Run a held-out validation sweep over candidate `K` values and, by default, retrain on the full dataset with the selected `K` over-clustered.
 
 ```bash
 bsvae-sweep-k NAME --dataset PATH [options]
@@ -90,28 +90,32 @@ Key options:
 
 - `--k-grid` comma list or `start:end:step`
 - `--sweep-epochs` default `60`
-- `--stability-reps` default `1`
+- `--stability-reps` default `3`
 - `--stability-seed` default `13`
 - `--val-frac` default `0.1`
 - `--val-seed` default `13`
 - `--train-final` enabled by default
 - `--no-train-final`
 - `--final-epochs`
+- `--over-cluster-factor` default `3.0`: the final model trains this many times the selected `K` components
+- `--min-components` default `20`: the fewest components the final model trains
 
 All model, loss and schedule flags are shared with `bsvae-train` (same parser groups, same defaults), so the selected `K` is selected with the model you will train.
 
 Selection behavior:
 
+- `--stability-reps > 1` (the default, 3): select the best `K` by mean pairwise ARI of the held-out-feature assignments across seed replicates; ties are broken by held-out ELBO
 - `--stability-reps 1`: select the best `K` by held-out ELBO (reconstruction + β·KL, without the regularisers, which are not comparable across `K`)
-- `--stability-reps > 1`: select the best `K` by mean pairwise ARI across held-out-feature assignments; ties are broken by held-out ELBO
 - with `--tx2gene`, the held-out split is made by gene so sibling isoforms never straddle the split
+
+Final fit: the selected `K` is the base of the over-clustering, not the module count. The final model trains `max(--min-components, --over-cluster-factor × K)` components, capped at one component per 25 features (3 × `K`, at least 20, by default; the rule the benchmark harness uses), and `bsvae-networks extract-modules` merges components whose eigengenes correlate. `--over-cluster-factor 1 --min-components 0` trains the selected `K` as is. `sweep_summary.json` records `selected_k` and `final_n_components`, also with `--no-train-final`, so a separate `bsvae-train --n-modules` run can use the same count.
 
 Outputs:
 
 - `results/<name>/sweep_k/sweep_results.csv`
 - `results/<name>/sweep_k/sweep_summary.json`
 - `results/<name>/sweep_k/k<K>/rep_<rep>/...`
-- `results/<name>/final_k<K>/...` when final retraining is enabled
+- `results/<name>/final_k<components>/...` when final retraining is enabled (`<components>` is `final_n_components`)
 
 ## `bsvae-networks`
 
