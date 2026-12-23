@@ -123,6 +123,22 @@ def _zscore_rows(x: np.ndarray) -> np.ndarray:
     return (x - mu) / sd
 
 
+def _thin_svd(X: np.ndarray):
+    """
+    Thin SVD of ``X``.  NumPy's LAPACK driver (gesdd, divide and conquer) can
+    fail to converge on a finite matrix; when it does, the slower but sturdier
+    gesvd driver is used.  A matrix that gesdd handles gives the same result
+    as before.
+    """
+    try:
+        return np.linalg.svd(X, full_matrices=False)
+    except np.linalg.LinAlgError:
+        from scipy.linalg import svd as _scipy_svd
+
+        logger.warning("SVD (gesdd) did not converge on a %d x %d matrix; retrying with gesvd", *X.shape)
+        return _scipy_svd(X, full_matrices=False, lapack_driver="gesvd", check_finite=True)
+
+
 def _first_pc(Z: np.ndarray, align: bool = True, weights: Optional[np.ndarray] = None) -> np.ndarray:
     """
     First principal component scores (unit norm, like WGCNA's svd u[,1]) of a
@@ -133,7 +149,7 @@ def _first_pc(Z: np.ndarray, align: bool = True, weights: Optional[np.ndarray] =
     Zc = Z - Z.mean(axis=0, keepdims=True)
     if weights is not None:
         Zc = Zc * np.sqrt(np.asarray(weights, dtype=np.float64))[np.newaxis, :]
-    U, S, _ = np.linalg.svd(Zc, full_matrices=False)
+    U, S, _ = _thin_svd(Zc)
     pc = U[:, 0]
     if align:
         ref = Zc.mean(axis=1)
