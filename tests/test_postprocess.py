@@ -77,6 +77,26 @@ def test_module_eigengenes_sign_and_nan():
     assert abs(np.linalg.norm(eg[0].values) - 1.0) < 1e-6
 
 
+def test_eigengenes_fall_back_when_svd_does_not_converge(monkeypatch):
+    # NumPy's default SVD driver (gesdd) occasionally fails to converge on a finite module matrix;
+    # the eigengene must then come from the gesvd driver and match what gesdd would have given.
+    expr, labels, fids = _block_expr(sizes=(25, 15))
+    expected = module_eigengenes(expr, labels, fids)
+    gamma = np.zeros((40, 2)); gamma[np.arange(40), labels] = 1.0
+    expected_soft = compute_module_eigengenes_from_soft(expr, gamma, fids)
+
+    def no_convergence(*args, **kwargs):
+        raise np.linalg.LinAlgError("SVD did not converge")
+
+    monkeypatch.setattr(np.linalg, "svd", no_convergence)
+    got = module_eigengenes(expr, labels, fids)
+    np.testing.assert_allclose(got.values, expected.values, atol=1e-10)
+    np.testing.assert_allclose(compute_module_eigengenes_from_soft(expr, gamma, fids).values,
+                               expected_soft.values, atol=1e-10)
+    merged, _, _ = merge_close_modules(expr, labels, fids, cut_height=0.25)
+    assert len(set(merged[merged >= 0])) == 2
+
+
 def test_compute_kme_within_vs_across():
     expr, labels, fids = _block_expr(sizes=(25, 25))
     eg = module_eigengenes(expr, labels, fids)

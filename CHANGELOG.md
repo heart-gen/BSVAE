@@ -13,6 +13,10 @@ Versions follow the git tags (`vX.Y.Z`). Benchmark results quoted here are simul
 
 * The harness method `bsvae_hier`. It trains with the hierarchical loss (`--hier-strength 0.05`, gene-grouped batches) but is scored without the gene-coherence step that `bsvae` applies, so a `bsvae_hier` − `bsvae` difference mixes the loss with the coherence step; the like-for-like comparison is with `bsvae_raw`. `run_grid` (and so `bsvae-benchmark run`) now issues a `FutureWarning` and a log warning when it is requested (`DEPRECATED_METHODS`, `warn_deprecated_methods`); it still runs, so earlier results can be reproduced, and will be removed in a later release. To benchmark the hierarchical loss, run `bsvae` and `bsvae_raw` with `--hier-strength 0.05 --isoform-stratified` in a separate output directory.
 
+### Fixed
+
+* Module eigengenes (`bsvae.networks.postprocess`, used by module merging, kME reassignment and the soft eigengenes) no longer fail with `LinAlgError: SVD did not converge`. NumPy's default LAPACK driver (gesdd) occasionally fails to converge on a finite module matrix; the SVD now retries with the gesvd driver and logs a warning. A matrix that gesdd handles gives the same eigengene as before. Seen in about 2% of BSVAE fits on simulated data adjusted for measured covariates and quality surrogate variables (`adjust: measured_qsv`), where a whole fit failed.
+
 ## 0.4.4 - 2026-11-06
 
 Benchmark-script release for the rare-isoform figure, with two fixes for pandas copy-on-write (the pandas 3 default). No default of a production command changes.
