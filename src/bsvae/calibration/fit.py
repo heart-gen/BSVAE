@@ -29,7 +29,10 @@ a deterministic, smooth function of the parameters (common random numbers).
 
 The calibration conditions on the keys it does not fit (module count, module
 sizes, null fraction, switching, factor correlation), which come from the base
-config.
+config.  Batch confounding and dropout are the exception: the calibration
+simulations run without them whatever the base config says
+(``FIT_OBSERVATION``), and the calibrated config carries those settings, so it
+simulates the observation model the fit was matched on.
 """
 
 from __future__ import annotations
@@ -109,6 +112,10 @@ PRIOR_SD = {
 CALIBRATED_FIXED = {"dispersion": "heterogeneous", "dispersion_min": 0.05, "dispersion_max": 200.0,
                     "eta_clip": 20.0}
 ETA_CLIP_MARGIN = 0.25
+# Observation settings of every calibration simulation, overriding the base config.  The
+# summaries are matched without batch confounding or dropout, so a calibrated config that
+# restored the base values would simulate a different model from the one that was fitted.
+FIT_OBSERVATION = {"confounding": "none", "dropout_mode": "off"}
 
 SIGNAL_SCAN = (0.5, 1.0, 2.0, 3.5)
 MISFIT_SD = 2.0
@@ -242,7 +249,7 @@ class _SimulatorMatch:
         if eta_clip is not None:
             gen["eta_clip"] = round(float(eta_clip), 3)
         gen.update({"family": data.family, "n_samples": data.n_samples, "n_modules": int(n_modules),
-                    "truth_edge_top_k": 0, "confounding": "none", "dropout_mode": "off"})
+                    "truth_edge_top_k": 0, **FIT_OBSERVATION})
         if data.family == ISOFORM_FAMILY:
             gen["n_genes"] = data.n_genes
             gen.pop("n_features", None)

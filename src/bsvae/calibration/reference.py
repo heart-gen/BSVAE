@@ -2,11 +2,14 @@
 Recovery reference: benchmark results over plausible parameter draws, looked up by the
 data summaries a user's matrix has before any tuning.
 
-A reference is a long table with one row per (scenario, replicate, method): the draw's
-simulator parameters, the summaries of its simulated counts (computed by
+A reference is a long table with one row per (source, scenario, replicate, method): the
+draw's simulator parameters, the summaries of its simulated counts (computed by
 :func:`bsvae.calibration.summaries.summarize`, so they are comparable with a user's data)
-and the recovery metrics of ``bsvae-benchmark run``.  A JSON file next to it records its
-provenance.  The packaged table lives in ``bsvae/calibration/data``.
+and the recovery metrics of ``bsvae-benchmark run``.  ``source`` labels the benchmark
+directory a row came from: scenario ids restart in every benchmark (``S001__draw_000``
+...), so a draw is identified by (source, scenario_id, rep), never by the scenario id
+alone.  A JSON file next to it records its provenance.  The packaged table lives in
+``bsvae/calibration/data``.
 
 Lookup: the k nearest draws of the same family in standardised (log n_samples, knn_r,
 log_mean_mean[, mean_isoforms]) give the median and 10-90 % range of each metric.  The
@@ -61,16 +64,25 @@ def load_reference(path: Optional[str | Path] = None) -> Tuple[Optional[pd.DataF
     if not p.exists():
         return None, {}
     df = pd.read_csv(p, sep="\t")
+    if "source" not in df and df.duplicated(["family", "scenario_id", "rep", "method"]).any():
+        logger.warning("%s has no source column and repeats (scenario_id, rep, method): it was combined from "
+                       "several benchmark directories whose scenario ids collide, so recovery scores are "
+                       "matched to the wrong draws. Rebuild it with `bsvae-calibrate build-reference`.", p)
     prov_path = p.with_suffix(".json")
     prov = json.loads(prov_path.read_text()) if prov_path.exists() else {}
     prov.setdefault("path", str(p))
     return df, prov
 
 
+def identity_columns(ref: pd.DataFrame) -> List[str]:
+    """The columns that identify one simulated draw (tables built before ``source`` existed lack it)."""
+    return (["source"] if "source" in ref.columns else []) + ["scenario_id", "rep"]
+
+
 def _draw_table(ref: pd.DataFrame, family: str) -> pd.DataFrame:
     sub = ref[ref["family"] == family]
-    keys = LOOKUP_KEYS[family]
-    return sub.drop_duplicates(["scenario_id", "rep"])[["scenario_id", "rep"] + keys].dropna().reset_index(drop=True)
+    keys, ident = LOOKUP_KEYS[family], identity_columns(ref)
+    return sub.drop_duplicates(ident)[ident + keys].dropna(subset=keys).reset_index(drop=True)
 
 
 def expected_recovery(summaries: Dict[str, float], family: str, ref: Optional[pd.DataFrame],
@@ -120,8 +132,8 @@ def expected_recovery(summaries: Dict[str, float], family: str, ref: Optional[pd
             f"95th percentile of the reference's own spacing ({far:.2f}): no benchmarked setting resembles "
             "this data closely.")
 
-    sel = draws.iloc[nn][["scenario_id", "rep"]]
-    rows = ref[(ref["family"] == family)].merge(sel, on=["scenario_id", "rep"])
+    ident = identity_columns(ref)
+    rows = ref[(ref["family"] == family)].merge(draws.iloc[nn][ident], on=ident)
     for method, grp in rows.groupby("method"):
         res = {}
         for m in METRICS:
@@ -187,12 +199,32 @@ def scenario_rows(bench_dir: str | Path, seed: int = 0) -> List[Dict]:
     return rows
 
 
+def _source_labels(bench_dirs: Sequence[str | Path]) -> List[str]:
+    """A distinct label per benchmark directory: its name, with parent directories where names repeat."""
+    paths = [Path(d).resolve() for d in bench_dirs]
+    repeated = sorted({str(p) for p in paths if paths.count(p) > 1})
+    if repeated:
+        raise ValueError(f"Benchmark directory given more than once: {', '.join(repeated)}")
+    depth = [1] * len(paths)
+    while True:
+        labels = ["/".join(p.parts[-k:]) for p, k in zip(paths, depth)]
+        clash = [i for i, lab in enumerate(labels) if labels.count(lab) > 1 and depth[i] < len(paths[i].parts)]
+        if not clash:
+            return labels
+        for i in clash:
+            depth[i] += 1
+
+
 def build_reference(bench_dirs: Sequence[str | Path], out: str | Path, *, label: str = "custom",
                     methods: Optional[Iterable[str]] = None, notes: str = "") -> pd.DataFrame:
-    """Join scenario summaries with ``results.tsv`` metrics (mean over method seeds) into a reference."""
+    """Join scenario summaries with ``results.tsv`` metrics (mean over method seeds) into a reference.
+
+    Every row carries the ``source`` label of its benchmark directory, so draws of different
+    directories stay apart although their scenario ids repeat.
+    """
     parts = []
-    sources = []
-    for d in bench_dirs:
+    sources = _source_labels(bench_dirs)
+    for d, source in zip(bench_dirs, sources):
         d = Path(d)
         res_path = d / "results.tsv"
         if not res_path.exists():
@@ -207,8 +239,9 @@ def build_reference(bench_dirs: Sequence[str | Path], out: str | Path, *, label:
         scen = pd.DataFrame(scenario_rows(d))
         if scen.empty:
             raise ValueError(f"No scenario replicates with counts under {d}/scenarios")
-        parts.append(scen.merge(agg, on=["scenario_id", "rep"], how="inner"))
-        sources.append(d.name)
+        part = scen.merge(agg, on=["scenario_id", "rep"], how="inner")
+        part.insert(1, "source", source)
+        parts.append(part)
     ref = pd.concat(parts, ignore_index=True)
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -220,7 +253,7 @@ def build_reference(bench_dirs: Sequence[str | Path], out: str | Path, *, label:
         "created": date.today().isoformat(),
         "bsvae_version": str(bsvae_version),
         "sources": sources,
-        "families": {f: int(ref[ref["family"] == f].drop_duplicates(["scenario_id", "rep"]).shape[0])
+        "families": {f: int(ref[ref["family"] == f].drop_duplicates(identity_columns(ref)).shape[0])
                      for f in sorted(ref["family"].unique())},
         "methods": sorted(ref["method"].unique().tolist()),
         "metrics": [m for m in METRICS if m in ref],
@@ -232,5 +265,5 @@ def build_reference(bench_dirs: Sequence[str | Path], out: str | Path, *, label:
     return ref
 
 
-__all__ = ["LOOKUP_KEYS", "METRICS", "build_reference", "expected_recovery", "load_reference",
-           "packaged_reference_path", "scenario_rows"]
+__all__ = ["LOOKUP_KEYS", "METRICS", "build_reference", "expected_recovery", "identity_columns",
+           "load_reference", "packaged_reference_path", "scenario_rows"]

@@ -146,6 +146,19 @@ def _base_config(path: Optional[str], family: str) -> Dict:
     return cfg
 
 
+def _observation_warnings(base_gen: Dict) -> List[str]:
+    """Say so when the base config enables confounding or dropout, which the fit switches off."""
+    from bsvae.calibration.fit import FIT_OBSERVATION
+
+    changed = {k: base_gen[k] for k, v in FIT_OBSERVATION.items() if str(base_gen.get(k, v)) != v}
+    if not changed:
+        return []
+    return ["The base config sets " + ", ".join(f"{k} = {v}" for k, v in changed.items()) + "; the calibration "
+            "simulates without batch confounding or dropout, so the fit and calibrated_config.json use "
+            + ", ".join(f"{k} = {v}" for k, v in FIT_OBSERVATION.items()) + ". Add them back as grid or "
+            "stress entries of the calibrated config to benchmark with them."]
+
+
 def _design(path: Optional[str], columns: Optional[str], samples: List[str]) -> Optional[np.ndarray]:
     if not path:
         return None
@@ -170,11 +183,13 @@ def _bootstrap_intervals(boot: Optional[List[Dict[str, float]]]) -> Optional[Dic
 
 def calibrated_config(fit, base_cfg: Dict, data, inputs: Dict) -> Dict:
     """A scenario config that simulates at the calibrated parameters and the calibration's dimensions."""
-    from bsvae.calibration.fit import CALIBRATED_FIXED
+    from bsvae.calibration.fit import CALIBRATED_FIXED, FIT_OBSERVATION
 
     gen = copy.deepcopy(base_cfg["generator"])
     gen.update(CALIBRATED_FIXED)
     gen["eta_clip"] = float(fit.generator.get("eta_clip", CALIBRATED_FIXED["eta_clip"]))
+    # the observation model the fit simulated, not the base config's
+    gen.update({k: fit.generator.get(k, v) for k, v in FIT_OBSERVATION.items()})
     gen.update({k: round(float(v), 4) for k, v in fit.params.items()})
     gen["family"] = data.family
     gen["n_modules"] = int(fit.generator["n_modules"])
@@ -267,7 +282,7 @@ def run_fit(args) -> int:
     direct = direct_estimates(summ, data.family, base_gen)
     ref, prov = load_reference(args.reference)
     recovery = expected_recovery(summ, data.family, ref, prov)
-    d_warn = data_warnings(data, summ, tx2gene is not None)
+    d_warn = data_warnings(data, summ, tx2gene is not None) + _observation_warnings(base_gen)
     fixed = {"n_modules": n_modules, **{k: base_gen[k] for k in FIXED_KEYS if k in base_gen}}
     inputs = {"counts": args.counts, "tx2gene": args.tx2gene, "samples": args.samples,
               "exclude_samples": args.exclude_samples, "max_samples": args.max_samples,
@@ -357,11 +372,11 @@ def run_draws(args) -> int:
 
 def run_build_reference(args) -> int:
     logger = setup_logging(args.log_level, name="bsvae.calibrate")
-    from bsvae.calibration.reference import build_reference
+    from bsvae.calibration.reference import build_reference, identity_columns
 
     methods = [m.strip() for m in args.methods.split(",")] if args.methods else None
     ref = build_reference(args.bench_dir, args.out, label=args.label, methods=methods, notes=args.notes)
-    logger.info("Reference: %d rows, %d draws -> %s", len(ref), ref.drop_duplicates(["scenario_id", "rep"]).shape[0],
+    logger.info("Reference: %d rows, %d draws -> %s", len(ref), ref.drop_duplicates(identity_columns(ref)).shape[0],
                 args.out)
     return 0
 

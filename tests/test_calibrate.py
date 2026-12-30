@@ -11,7 +11,8 @@ import pytest
 from bsvae.calibration.draws import make_draws, parse_vary, write_draws
 from bsvae.calibration.fit import CALIBRATED_FIXED, calibrate, direct_estimates, fit_isoforms_per_gene
 from bsvae.calibration.io import ISOFORM_FAMILY, prepare, read_counts, read_header, select_samples
-from bsvae.calibration.reference import build_reference, expected_recovery, load_reference
+from bsvae.calibration.reference import (_source_labels, build_reference, expected_recovery, identity_columns,
+                                         load_reference)
 from bsvae.calibration.report import build_report, data_warnings, regrade, render_markdown
 from bsvae.calibration.summaries import summarize
 from bsvae.simulation.scenario import (DEFAULT_CONFIG, ISOFORM_STARTER_CONFIG, _nb_inverse_cdf, expand_scenarios,
@@ -349,6 +350,58 @@ def test_build_reference_joins_results(tmp_path):
     assert {"knn_r", "log_mean_mean", "log_n_samples", "signal_scale"} <= set(loaded.columns)
 
 
+def _bench_with_results(path, signal, ari, seed):
+    """A benchmark directory of two draws at one signal, with one bsvae result per scenario."""
+    cfg, _ = make_draws("nb_latent_modules", DEFAULT_CONFIG, {"signal_scale": (signal, signal + 0.01)}, n=2,
+                        n_samples=[30], n_features=100, seed=seed)
+    generate_grid(cfg, path, reps=1, base_seed=seed)
+    scen_ids = sorted(p.name for p in (path / "scenarios").iterdir())
+    pd.DataFrame([{"scenario_id": sid, "rep": 0, "method": "bsvae", "seed": 0, "status": "ok",
+                   "ari_assigned": ari} for sid in scen_ids]).to_csv(path / "results.tsv", sep="\t", index=False)
+    return scen_ids
+
+
+def test_build_reference_keeps_colliding_scenario_ids_apart(tmp_path):
+    # two benchmarks of the same family number their scenarios identically
+    weak, strong = tmp_path / "weak" / "bench", tmp_path / "strong" / "bench"
+    ids = _bench_with_results(weak, 0.3, 0.2, seed=2)
+    assert _bench_with_results(strong, 3.0, 0.9, seed=5) == ids
+    assert _source_labels([weak, strong]) == ["weak/bench", "strong/bench"]
+    assert _source_labels([weak, tmp_path / "other"]) == ["bench", "other"]
+    with pytest.raises(ValueError, match="more than once"):
+        build_reference([weak, weak / "."], tmp_path / "dup.tsv")
+
+    build_reference([weak, strong], tmp_path / "ref.tsv")
+    ref, prov = load_reference(tmp_path / "ref.tsv")
+    assert prov["sources"] == ["weak/bench", "strong/bench"]
+    assert identity_columns(ref) == ["source", "scenario_id", "rep"]
+    assert len(ref) == 2 * len(ids) and not ref.duplicated(identity_columns(ref) + ["method"]).any()
+    assert prov["families"] == {"nb_latent_modules": 2 * len(ids)}      # every draw counted, none merged away
+    by_source = ref.groupby("source")
+    assert by_source["knn_r"].mean()["strong/bench"] > by_source["knn_r"].mean()["weak/bench"]
+
+    # a draw looked up at its own summaries returns its own source's score, not one pooled over the
+    # other source's scenario of the same id
+    for _, row in ref.iterrows():
+        rec = expected_recovery(row.to_dict(), "nb_latent_modules", ref, prov, k=1)
+        got = rec["methods"]["bsvae"]["ari_assigned"]
+        assert rec["n_draws"] == 2 * len(ids) and rec["nearest_distance"] == pytest.approx(0.0)
+        assert got["n"] == 1 and got["median"] == pytest.approx(0.2 if row["source"] == "weak/bench" else 0.9)
+
+
+def test_load_reference_warns_on_collided_table(tmp_path, caplog):
+    ref = pd.concat([_fake_reference(n=5), _fake_reference(n=5, seed=1)], ignore_index=True)
+    ref.to_csv(tmp_path / "ref.tsv", sep="\t", index=False)
+    with caplog.at_level("WARNING", logger="bsvae.calibration.reference"):
+        load_reference(tmp_path / "ref.tsv")
+    assert "scenario ids collide" in caplog.text
+    caplog.clear()
+    _fake_reference(n=5).to_csv(tmp_path / "ok.tsv", sep="\t", index=False)
+    with caplog.at_level("WARNING", logger="bsvae.calibration.reference"):
+        load_reference(tmp_path / "ok.tsv")
+    assert not caplog.text
+
+
 def test_packaged_reference_covers_both_families():
     ref, prov = load_reference()
     assert ref is not None, "src/bsvae/calibration/data/recovery_reference.tsv is missing"
@@ -399,17 +452,24 @@ def test_cli_fit_writes_config_generate_grid_accepts(tmp_path):
     assert rep["expected_recovery"]["available"]
     assert any("samples = 60" in w for w in rep["warnings"])          # below the reference's 100
 
+    # a base config that enables confounding and dropout, which the fit simulates without
+    base = copy.deepcopy(ISOFORM_STARTER_CONFIG)
+    base["generator"].update(confounding="moderate", dropout_mode="high", dropout_target=0.4)
+    (tmp_path / "base.json").write_text(json.dumps(base))
     out = tmp_path / "fit"
     assert main(parse_args(["fit", "--counts", str(counts_path), "--tx2gene", str(t2g_path), "--outdir", str(out),
                             "--min-cpm", "0", "--n-modules", "6", "--max-iter", "1", "--sim-reps", "1",
-                            "--max-samples", "50"])) == 0
+                            "--max-samples", "50", "--base-config", str(tmp_path / "base.json")])) == 0
     rep = json.loads((out / "report.json").read_text())
     assert rep["stage"] == "fitted" and rep["fit"]["iterations"] <= 1
+    assert any("confounding = moderate, dropout_mode = high" in w for w in rep["warnings"])
     for name in ("report.md", "summaries.tsv", "fit_history.tsv", "calibrated_config.json"):
         assert (out / name).exists(), name
     cfg = load_config(out / "calibrated_config.json")
     gen = cfg["generator"]
     assert gen["family"] == ISOFORM_FAMILY and "nb_sampler" not in gen
+    # the exported observation model is the fitted one, not the base config's
+    assert gen["confounding"] == "none" and gen["dropout_mode"] == "off"
     assert gen["truth_edge_top_k"] == ISOFORM_STARTER_CONFIG["generator"].get("truth_edge_top_k", 25)
     assert cfg["grid"] == {"n_samples": [50]}
     cfg["reps"] = 1
