@@ -63,7 +63,9 @@ def load_reference(path: Optional[str | Path] = None) -> Tuple[Optional[pd.DataF
     p = Path(path) if path is not None else packaged_reference_path()
     if not p.exists():
         return None, {}
-    df = pd.read_csv(p, sep="\t")
+    # source labels are directory names: read them as written, so that "01" and "1" stay two sources
+    # and "NA" stays a label (a dtype would still turn it into a missing value; a converter does not)
+    df = pd.read_csv(p, sep="\t", converters={"source": str})
     if "source" not in df and df.duplicated(["family", "scenario_id", "rep", "method"]).any():
         logger.warning("%s has no source column and repeats (scenario_id, rep, method): it was combined from "
                        "several benchmark directories whose scenario ids collide, so recovery scores are "
