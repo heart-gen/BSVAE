@@ -64,6 +64,12 @@ def load_reference(path: Optional[str | Path] = None) -> Tuple[Optional[pd.DataF
     if not p.exists():
         return None, {}
     df = pd.read_csv(p, sep="\t")
+    if "source" in df:
+        # source labels are directory names: read them as written, so that "01" and "1" stay two sources
+        # and "NA" stays a label. Only switching the missing-value filter off does that on every pandas
+        # (a dtype keeps mapping "NA" to missing, and so does a converter from pandas 3), and the filter
+        # is per read, so the column is read on its own.
+        df["source"] = pd.read_csv(p, sep="\t", usecols=["source"], dtype=str, na_filter=False)["source"]
     if "source" not in df and df.duplicated(["family", "scenario_id", "rep", "method"]).any():
         logger.warning("%s has no source column and repeats (scenario_id, rep, method): it was combined from "
                        "several benchmark directories whose scenario ids collide, so recovery scores are "

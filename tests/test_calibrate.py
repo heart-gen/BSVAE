@@ -389,6 +389,23 @@ def test_build_reference_keeps_colliding_scenario_ids_apart(tmp_path):
         assert got["n"] == 1 and got["median"] == pytest.approx(0.2 if row["source"] == "weak/bench" else 0.9)
 
 
+def test_load_reference_keeps_source_labels_as_text(tmp_path):
+    # directory names that pandas would read as the same number, or as a missing value
+    scores = {"01": 0.2, "1": 0.9, "NA": 0.5}
+    for seed, (name, ari) in enumerate(scores.items()):
+        ids = _bench_with_results(tmp_path / name, 0.3 + 1.2 * seed, ari, seed=seed + 2)
+    built = build_reference([tmp_path / name for name in scores], tmp_path / "ref.tsv")
+    ref, prov = load_reference(tmp_path / "ref.tsv")
+    assert prov["sources"] == list(scores)
+    assert ref["source"].tolist() == built["source"].tolist() and set(ref["source"]) == set(scores)
+    assert ref.drop_duplicates(identity_columns(ref)).shape[0] == len(scores) * len(ids)
+    for _, row in ref.iterrows():
+        rec = expected_recovery(row.to_dict(), "nb_latent_modules", ref, prov, k=1)
+        got = rec["methods"]["bsvae"]["ari_assigned"]
+        assert rec["n_draws"] == len(scores) * len(ids)
+        assert got["n"] == 1 and got["median"] == pytest.approx(scores[row["source"]])
+
+
 def test_load_reference_warns_on_collided_table(tmp_path, caplog):
     ref = pd.concat([_fake_reference(n=5), _fake_reference(n=5, seed=1)], ignore_index=True)
     ref.to_csv(tmp_path / "ref.tsv", sep="\t", index=False)
