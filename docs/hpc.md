@@ -53,7 +53,7 @@ bsvae-networks extract-modules --model-path results/fold${F} \
 
 ## Benchmark arrays
 
-The benchmark harness runs one replicate and method per array task, each reading one row of a TSV task table, so a whole study is a handful of `sbatch --array` submissions. See [Benchmarking](benchmarking.md#5-run-it-on-a-cluster) for the stage layout, the environment variables and the account-specific memory rule (`--cpus-per-task` sets the memory; do not pass `--mem` on PSC).
+The benchmark harness runs one replicate and method per array task, each reading one row of a TSV task table, so a whole study is a handful of `sbatch --array` submissions. See [Benchmarking](benchmarking.md#6-run-it-on-a-cluster) for the stage layout, the environment variables and the account-specific memory rule (`--cpus-per-task` sets the memory; do not pass `--mem` on PSC).
 
 ```bash
 # from the bsvae-benchmarking repository

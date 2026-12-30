@@ -15,6 +15,7 @@ BSVAE is a PyTorch package for feature-level module discovery in omics data. The
 - `bsvae-networks` for post-training network extraction, module extraction (with gene coherence and an isoform-specific residual scan at transcript level), targeted-gene tests, latent export, and latent analysis
 - `bsvae-simulate` for synthetic data generation, scenario-grid simulation, and module-recovery benchmarking
 - `bsvae-benchmark` for head-to-head runs of BSVAE, WGCNA, acorde, usage networks, ICA/NMF and TWN on simulated scenario grids
+- `bsvae-calibrate` for fitting the simulator to a real raw-count matrix (with `tx2gene` at transcript level) and reporting the module recovery to expect at that dataset's sample size, signal and depth before any tuning
 
 ## Installation
 
@@ -71,6 +72,7 @@ Supported loaders:
 - `bsvae-networks`
 - `bsvae-simulate`
 - `bsvae-benchmark` (BSVAE vs WGCNA, transcript-usage networks, ICA/NMF, acorde and TWN on simulated data; needs R with `WGCNA`, plus `glasso` for TWN)
+- `bsvae-calibrate` (fit the simulator to raw counts; expected-recovery report and range warnings before tuning)
 
 At transcript level, `extract-modules` returns two independent outputs: coherent module assignments (the gene-coherence policy is the default whenever `--expr` and `--tx2gene` are given) and the isoform-specific residual scan over every multi-isoform transcript, so module membership and isoform-specific divergence are reported and validated separately. Further transcript-level commands in `bsvae-networks`: `consensus-modules` (majority vote over seeds with a per-feature stability score), `isoform-specific` (isoforms whose expression tracks a module other than their gene's), `target-genes` (calibrated membership tests for candidate genes or GWAS loci from a gene list, transcript list or BED file, with a case/control interaction test), `target-genes-combine` (pool those tests across cohorts or brain regions), `module-quality` (kME, enrichment, preservation in a second dataset) and `regress-covariates` (remove batch and other known covariates before training).
 

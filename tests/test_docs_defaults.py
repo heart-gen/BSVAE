@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from bsvae.cli import benchmark as bench_cli
+from bsvae.cli import calibrate as calibrate_cli
 from bsvae.cli import networks as networks_cli
 from bsvae.cli import simulate as simulate_cli
 from bsvae.cli import sweep_k as sweep_cli
@@ -94,6 +95,14 @@ def test_cli_md_simulate_defaults():
     parser = simulate_cli.build_parser()
     for sub in ("generate", "benchmark"):
         _check(_section(text, f"### `{sub}`", next_level="##"), _parser_defaults(_subparser(parser, sub)), f"cli.md {sub}")
+
+
+def test_cli_md_calibrate_defaults():
+    text = _section((DOCS / "cli.md").read_text(), "## `bsvae-calibrate`")
+    parser = calibrate_cli.build_parser()
+    for sub in ("fit", "draws"):
+        _check(_section(text, f"### `{sub}`", next_level="### "), _parser_defaults(_subparser(parser, sub)),
+               f"cli.md calibrate {sub}")
 
 
 def test_hyperparameters_md_defaults():

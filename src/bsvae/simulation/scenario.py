@@ -33,7 +33,11 @@ import numpy as np
 import pandas as pd
 
 
-# GTEx v11 Whole Blood calibration (see scripts/calibrate_nb_from_gtex.py).
+# Baseline and library-size values are the legacy GTEx v11 Whole Blood calibration
+# (scripts/gtex_calibrated_params.json).  That calibration fitted the baseline on the
+# log-CPM scale, not on counts, so ``baseline_log_mean`` 2.638 simulates about 14 reads per
+# gene at a typical library, far shallower than the data it came from.  The defaults are kept
+# so existing benchmarks reproduce; refit a dataset with ``bsvae-calibrate fit``.
 DEFAULT_CONFIG: Dict = {
     "version": 2,
     "base_seed": 13,
@@ -50,6 +54,12 @@ DEFAULT_CONFIG: Dict = {
         "baseline_log_sd": 1.601,
         "libsize_log_sd": 0.364,
         "dispersion": "heterogeneous",
+        "dispersion_intercept": -0.5,
+        "dispersion_slope": 0.3,
+        "dispersion_sd": 0.3,
+        "dispersion_min": 0.3,
+        "dispersion_max": 20.0,
+        "eta_clip": 10.0,
         "signal_scale": 1.9,
         "factor_corr": 0.0,
         "overlap_rate": 0.1,
@@ -349,12 +359,22 @@ def _nb_observe(
         eta = eta + ct_fractions @ ct_signatures
 
     libsize = np.exp(rng_noise.normal(0.0, float(generator_cfg.get("libsize_log_sd", 0.364)), size=n_samples))
-    mu = np.exp(np.clip(eta, -10, 10)) * libsize[:, None]
+    # ``eta_clip`` bounds the log mean (default 10, about 22,000 reads per sample at a
+    # typical library); real-depth calibrations need a larger value for highly expressed genes.
+    eta_clip = float(generator_cfg.get("eta_clip", 10.0))
+    mu = np.exp(np.clip(eta, -eta_clip, eta_clip)) * libsize[:, None]
 
     dispersion_mode = generator_cfg.get("dispersion", "heterogeneous")
     if dispersion_mode == "heterogeneous":
-        log_theta = -0.5 + 0.3 * alpha + rng_noise.normal(0.0, 0.3, size=n_features)
-        theta = np.exp(log_theta).clip(0.3, 20.0)
+        # log theta = intercept + slope * alpha + N(0, sd), clipped; the defaults are the
+        # original constants and the noise draw is the same call, so default data are unchanged.
+        intercept = float(generator_cfg.get("dispersion_intercept", -0.5))
+        slope = float(generator_cfg.get("dispersion_slope", 0.3))
+        sd = float(generator_cfg.get("dispersion_sd", 0.3))
+        lo = float(generator_cfg.get("dispersion_min", 0.3))
+        hi = float(generator_cfg.get("dispersion_max", 20.0))
+        log_theta = intercept + slope * alpha + rng_noise.normal(0.0, sd, size=n_features)
+        theta = np.exp(log_theta).clip(lo, hi)
     elif dispersion_mode == "low":
         theta = np.full(n_features, 20.0)
     elif dispersion_mode == "high":
@@ -362,8 +382,14 @@ def _nb_observe(
     else:  # "medium"
         theta = np.full(n_features, 5.0)
 
-    p = theta[None, :] / (theta[None, :] + mu)
-    counts = rng_noise.negative_binomial(theta[None, :], p).astype(np.float32)
+    sampler = str(generator_cfg.get("nb_sampler", "numpy"))
+    if sampler == "numpy":
+        p = theta[None, :] / (theta[None, :] + mu)
+        counts = rng_noise.negative_binomial(theta[None, :], p).astype(np.float32)
+    elif sampler == "inverse_cdf":
+        counts = _nb_inverse_cdf(mu, theta, rng_noise).astype(np.float32)
+    else:
+        raise ValueError(f"Unknown nb_sampler: {sampler}")
 
     if dropout_mode in {"logistic", "high"}:
         target = dropout_target if dropout_mode == "high" else 0.2
@@ -388,6 +414,52 @@ def _nb_observe(
         "beta_cond": beta_cond,
         "ct_fractions": ct_fractions,
     }
+
+
+def _poisson_ppf_small(u: np.ndarray, lam: np.ndarray) -> np.ndarray:
+    """Exact Poisson quantiles by a vectorised sequential CDF search (fast for means below a few hundred)."""
+    k = np.zeros(lam.size, dtype=np.float64)
+    if lam.size == 0:
+        return k
+    p = np.exp(-lam)
+    F = p.copy()
+    idx = np.flatnonzero(u > F)
+    kk = 0
+    cap = float(lam.max()) + 50.0 * np.sqrt(float(lam.max())) + 50.0   # guards u within rounding of 1
+    while idx.size and kk < cap:
+        kk += 1
+        p[idx] *= lam[idx] / kk
+        F[idx] += p[idx]
+        k[idx] = kk
+        idx = idx[u[idx] > F[idx]]
+    return k
+
+
+def _nb_inverse_cdf(mu: np.ndarray, theta: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """
+    Negative-binomial counts (mean ``mu``, size ``theta`` per feature) as a gamma-Poisson
+    mixture sampled by inverse CDFs from two fixed uniforms per entry.
+
+    The uniforms are drawn with a fixed shape, so the random stream does not depend on
+    ``mu`` or ``theta`` and the same seed gives counts that move monotonically with the
+    parameters (common random numbers; ``bsvae-calibrate`` relies on this).  NumPy's sampler
+    uses rejection steps, so there any parameter change re-randomises every later count.
+    The Poisson step is exact below a mean of 200 and a skew-corrected (Cornish-Fisher)
+    normal quantile above, where the two agree closely.
+    """
+    from scipy import special
+
+    u_gamma = rng.random(mu.shape)
+    u_pois = rng.random(mu.shape)
+    th = np.broadcast_to(np.asarray(theta, dtype=np.float64)[None, :], mu.shape)
+    lam = mu * special.gammaincinv(th, u_gamma) / th
+    out = np.empty(mu.shape, dtype=np.float64)
+    small = lam < 200.0
+    out[small] = _poisson_ppf_small(u_pois[small], lam[small])
+    z = special.ndtri(u_pois[~small])
+    big = lam[~small]
+    out[~small] = np.floor(big + np.sqrt(big) * z + (z ** 2 - 1.0) / 6.0 + 0.5)
+    return np.maximum(out, 0.0)
 
 
 def normalize_counts(counts: np.ndarray, method: str = "median_ratio") -> np.ndarray:
