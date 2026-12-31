@@ -4,7 +4,7 @@ Versions follow the git tags (`vX.Y.Z`). Benchmark results quoted here are simul
 
 ## Unreleased
 
-No default of an existing command or of the simulator changes in this release.
+Defaults change in this release: the number of components `bsvae-train` trains (now set by feature level), per-feature input normalisation on `bsvae-train` and `bsvae-sweep-k`, and how `bsvae-sweep-k` selects `K` and sizes its final fit (see Changed). The simulator's defaults do not change.
 
 ### Added
 
@@ -26,6 +26,7 @@ No default of an existing command or of the simulator changes in this release.
 
 ### Changed
 
+* `bsvae-train` trains 32 Gaussian-mixture components by default on gene-level input and 24 on transcript-level input (it was 20 for both). The level is the new `--feature-level gene|transcript`; without it, input given with `--tx2gene` counts as transcript level. An explicit `--n-modules` is used as given, and the saved metadata records the count and the level (`n_modules`, `feature_level`). The benchmark's K-default study chose the counts on simulated data with long-tailed module sizes and 12 or 24 planted modules (3,000 features, 150 samples), clean, with batch effects and under postmortem-like RNA degradation: on held-out replicates they scored on average 0.008 (genes) and 0.006 (transcripts) ARI below the best fixed count for each dataset, and choosing `K` by seed stability with `bsvae-sweep-k` did no better (0.018 and 0.002 ARI lower). The documented workflow therefore trains with the defaults, and the sweep is optional. Larger inputs have not been tested yet. A command that relied on the old default now trains a different number of components; `--n-modules 20` restores it. The Python API (`GMMModuleVAE(n_modules=...)`) is unchanged.
 * `bsvae-train` and `bsvae-sweep-k` now z-score each feature profile across samples before encoding by default; `--no-normalize-input` turns it off and restores the earlier default. The benchmark harness and the benchmark study's real-data analysis always trained this way (`bsvae.benchmark.runners.BSVAE_DEFAULTS`). `--normalize-input` is still accepted, so existing commands behave as before; a run that relied on the old default without the flag now trains on standardised profiles. A saved model keeps the setting it was trained with. The Python API default (`GMMModuleVAE(normalize_input=False)`) is unchanged.
 * `scripts/benchmark_confounding.py` no longer runs `bsvae_hier` by default.
 * `bsvae-sweep-k` selects `K` by seed stability by default. `--stability-reps` now defaults to 3 (it was 1, which selects by held-out ELBO), so the selected `K` is the one whose held-out assignments agree best across three seed replicates; the sweep trains three times as many models. `--stability-reps 1` restores held-out-ELBO selection. The benchmark harness passes `--stability-reps` explicitly and is unaffected; a command that relied on the old default without the flag now selects by stability.
