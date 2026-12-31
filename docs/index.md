@@ -9,6 +9,7 @@ BSVAE is a CLI-first workflow for feature-level module discovery in omics data. 
 | `bsvae-train` | Train a `GMMModuleVAE` on a `features x samples` matrix (32 Gaussian-mixture components by default for genes, 24 for transcripts) |
 | `bsvae-sweep-k` | Optional: select `K` by seed stability of held-out assignments (or held-out ELBO) and train the final model with 3 × `K` components |
 | `bsvae-networks` | Extract networks, modules (with gene coherence and the isoform-specific scan at transcript level), latents, targeted-gene tests and cross-cohort combination from a trained model |
+| `bsvae-calibrate` | Fit the count simulator to a real raw-count matrix and report the module recovery to expect at that dataset's sample size, signal and depth, before any tuning |
 | `bsvae-simulate` | Generate synthetic datasets (gene- or transcript-level), build scenario grids, and score a trained model |
 | `bsvae-benchmark` | Run BSVAE, WGCNA, acorde, usage networks, ICA/NMF and TWN on a scenario grid with grey-aware and edge metrics |
 
@@ -42,6 +43,10 @@ Supported inputs:
 - [Contributing](contributing.md)
 - [API: Models](api/models.md)
 - [API: Utils](api/utils.md)
+
+## AI Assistants
+
+The repository ships an [Agent Skill](https://github.com/heart-gen/BSVAE/blob/main/skills/bsvae/SKILL.md) (`skills/bsvae/SKILL.md`) that tells AI coding assistants how to install BSVAE, prepare its input, run the workflow and read the outputs. Copy the `skills/bsvae` folder into the assistant's skills directory (for Claude Code, `~/.claude/skills/` or a project's `.claude/skills/`).
 
 ```{toctree}
 :maxdepth: 2

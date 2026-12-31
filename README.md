@@ -208,6 +208,7 @@ The hierarchical gene-to-isoform loss (`--hier-strength`, with `--isoform-strati
 import pandas as pd
 from sklearn.metrics import adjusted_rand_score
 
+scen = "sim/scenarios/<scenario_id>/rep_000"                     # $SCEN from step 1
 pred = pd.read_csv("results/iso1/modules/modules.csv", index_col="feature_id")["module"]
 truth = pd.read_csv(f"{scen}/truth/modules_hard.csv", index_col="feature_id")["module"]
 print(adjusted_rand_score(truth.loc[pred.index], pred))          # grey (-1) counted as its own label
@@ -329,6 +330,10 @@ Full documentation is at [bsvae.readthedocs.io](https://bsvae.readthedocs.io/):
 - [Benchmarking](https://bsvae.readthedocs.io/en/latest/benchmarking.html) and [HPC](https://bsvae.readthedocs.io/en/latest/hpc.html)
 
 The same pages are in `docs/` in this repository. Release notes are in [CHANGELOG.md](CHANGELOG.md).
+
+## Using BSVAE With AI Assistants
+
+[`skills/bsvae/SKILL.md`](skills/bsvae/SKILL.md) is an [Agent Skill](https://agentskills.io): it tells an AI coding assistant how to install BSVAE, prepare its input, run the workflow and read the outputs, including the mistakes that fail silently (a z-scored matrix, a missing pseudocount, reading `--n-modules` as the module count). Copy the `skills/bsvae` folder into the assistant's skills directory (for Claude Code, `~/.claude/skills/` or a project's `.claude/skills/`), or point the assistant to the file.
 
 ## License
 
