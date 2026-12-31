@@ -7,13 +7,30 @@ bsvae-sweep-k NAME --dataset PATH [options]
 
 Selection
 ---------
-* ``--stability-reps 1`` (default): lowest held-out ELBO (reconstruction +
-  β·KL, without the regularisers, which are not comparable across K).
-* ``--stability-reps > 1``: highest mean pairwise ARI of hard assignments on
-  the held-out features across replicates; ties broken by held-out ELBO.
+* ``--stability-reps > 1`` (default 3): highest mean pairwise ARI of hard
+  assignments on the held-out features across seed replicates; ties broken
+  by held-out ELBO.
+* ``--stability-reps 1``: lowest held-out ELBO (reconstruction + β·KL,
+  without the regularisers, which are not comparable across K).
+
+Replicates differ in their initialisation seed (``--stability-resample seed``,
+the default). With ``--stability-resample bootstrap`` each replicate also
+trains on a bootstrap resample of the samples (columns, drawn with
+replacement), and its held-out features are assigned through the same
+resample, so the agreement also reflects sampling variation in the data.
 
 The held-out split is on features; when ``--tx2gene`` is given it is on
 genes so sibling isoforms never straddle the split.
+
+Final fit
+---------
+The selected K is the base of the over-clustering, not the module count:
+the final model trains ``max(--min-components, --over-cluster-factor × K)``
+components (default 3 × K, at least 20; capped at one component per 25
+features), and ``bsvae-networks extract-modules`` merges components whose
+eigengenes correlate. This is the rule the benchmark harness uses
+(``bsvae.benchmark.runners.over_cluster_k``). ``--over-cluster-factor 1
+--min-components 0`` trains the selected K as is.
 """
 
 from __future__ import annotations
@@ -46,6 +63,8 @@ from bsvae.cli._common import (
     setup_logging,
     training_metadata,
 )
+from bsvae.benchmark.runners import MIN_OVER_CLUSTER_K as MIN_COMPONENTS
+from bsvae.benchmark.runners import OVER_CLUSTER_FACTOR, over_cluster_k
 from bsvae.utils.datasets import OmicsDataset
 from bsvae.utils.helpers import FormatterNoDuplicate, create_safe_directory, get_device, get_n_params, set_seed
 from bsvae.utils.modelIO import save_model
@@ -112,6 +131,26 @@ def _split_feature_indices(
         else:
             train.extend(unit)
     return sorted(train), sorted(val)
+
+
+STABILITY_RESAMPLE = ("seed", "bootstrap")
+
+
+def _bootstrap_columns(n_samples: int, seed: int) -> np.ndarray:
+    """Sample (column) indices of one bootstrap resample: ``n_samples`` draws with replacement."""
+    return np.random.default_rng(seed).integers(0, n_samples, size=n_samples)
+
+
+def _resample_samples(dataset: OmicsDataset, columns: Sequence[int], return_index: bool) -> OmicsDataset:
+    """The dataset on a resample of its samples; repeated samples get distinct IDs."""
+    cols = np.asarray(columns, dtype=int)
+    return OmicsDataset(
+        data=dataset.data.numpy()[:, cols],
+        feature_ids=list(dataset.feature_ids),
+        sample_ids=[f"{dataset.sample_ids[c]}#{j}" for j, c in enumerate(cols)],
+        logger=dataset.logger,
+        return_index=return_index,
+    )
 
 
 def _subset_dataset(dataset: OmicsDataset, indices: Sequence[int], return_index: bool) -> OmicsDataset:
@@ -231,14 +270,26 @@ def parse_args(cli_args=None):
     p.add_argument("--k-grid", type=str, default="8,12,16,24,32",
                    help="Comma list or range start:end:step (default: 8,12,16,24,32).")
     p.add_argument("--sweep-epochs", type=int, default=60)
-    p.add_argument("--stability-reps", type=int, default=1,
-                   help="Number of training replicates per K for stability (default: 1).")
+    p.add_argument("--stability-reps", type=int, default=3,
+                   help="Training replicates per K (seeds). More than 1 selects K by the mean pairwise ARI of the "
+                        "held-out assignments across replicates; 1 selects K by held-out ELBO (default: 3).")
     p.add_argument("--stability-seed", type=int, default=13,
                    help="Base seed for stability replicates.")
+    p.add_argument("--stability-resample", choices=STABILITY_RESAMPLE, default="seed",
+                   help="What varies between stability replicates: 'seed', the initialisation seed only, or "
+                        "'bootstrap', the seed and a bootstrap resample of the samples (columns), applied to the "
+                        "training and held-out features alike (default: seed).")
     p.add_argument("--train-final", action="store_true", default=True,
-                   help="Retrain best K on full dataset after sweep.")
+                   help="Retrain on the full dataset after the sweep, with the selected K over-clustered "
+                        "(--over-cluster-factor, --min-components).")
     p.add_argument("--no-train-final", dest="train_final", action="store_false")
     p.add_argument("--final-epochs", type=int, default=None)
+    p.add_argument("--over-cluster-factor", type=float, default=OVER_CLUSTER_FACTOR,
+                   help="The final model trains this many times the selected K components; extract-modules merges "
+                        "them back (default: %(default)s).")
+    p.add_argument("--min-components", type=int, default=MIN_COMPONENTS,
+                   help="Fewest components the final model trains (default: %(default)s). "
+                        "--over-cluster-factor 1 --min-components 0 trains the selected K as is.")
     p.add_argument("--val-frac", type=float, default=0.1)
     p.add_argument("--val-seed", type=int, default=13)
 
@@ -251,6 +302,11 @@ def parse_args(cli_args=None):
 
 def main(args):
     logger = setup_logging(args.log_level, name=__name__)
+    resample = getattr(args, "stability_resample", "seed")
+    if resample not in STABILITY_RESAMPLE:
+        raise ValueError(f"--stability-resample must be one of {STABILITY_RESAMPLE} (got {resample!r})")
+    if resample != "seed" and args.stability_reps < 2:
+        raise ValueError("--stability-resample bootstrap needs --stability-reps of 2 or more")
     set_seed(args.seed)
 
     sweep_root = os.path.join(args.outdir, args.name, "sweep_k")
@@ -288,14 +344,20 @@ def main(args):
         per_rep: list[dict] = []
         per_rep_assignments: list[list[int]] = []
         k_dir = os.path.join(sweep_root, f"k{k}")
-        logger.info("Sweep: K=%d | out=%s | reps=%d", k, k_dir, args.stability_reps)
+        logger.info("Sweep: K=%d | out=%s | reps=%d | resample=%s", k, k_dir, args.stability_reps, resample)
 
         for rep in range(max(1, args.stability_reps)):
             rep_seed = args.stability_seed + rep
             rep_dir = os.path.join(k_dir, f"rep_{rep:02d}")
             args._phase = f"sweep_rep_{rep:02d}"
+            rep_train, rep_val = train_ds, val_ds
+            if resample == "bootstrap":
+                # The same draw for every K, so the K grid is compared on the same resamples.
+                cols = _bootstrap_columns(train_ds.n_samples, rep_seed)
+                rep_train = _resample_samples(train_ds, cols, return_index=True)
+                rep_val = _resample_samples(val_ds, cols, return_index=False)
             val, hard = _train_and_eval(
-                args=args, train_ds=train_ds, val_ds=val_ds, out_dir=rep_dir,
+                args=args, train_ds=rep_train, val_ds=rep_val, out_dir=rep_dir,
                 epochs=args.sweep_epochs, logger=logger, seed=rep_seed,
                 compute_assignments=(args.stability_reps > 1),
             )
@@ -340,17 +402,24 @@ def main(args):
         logger.info("Best K by held-out ELBO: K=%d (elbo=%.4f)", best.k, best.val_elbo_mean)
         metric = "val_elbo"
 
+    n_components = over_cluster_k(
+        best.k, args.over_cluster_factor, minimum=args.min_components, n_features=len(dataset.feature_ids),
+    )
     results_csv = os.path.join(sweep_root, "sweep_results.csv")
     _write_results_csv(results_csv, results)
     summary = {
         "selected_k": best.k,
         "selection_metric": metric,
+        "final_n_components": n_components,
+        "over_cluster_factor": args.over_cluster_factor,
+        "min_components": args.min_components,
         "k_grid": k_grid,
         "val_frac": args.val_frac,
         "val_seed": args.val_seed,
         "gene_aware_split": bool(split_groups),
         "stability_reps": args.stability_reps,
         "stability_seed": args.stability_seed,
+        "stability_resample": resample,
         "results_csv": results_csv,
     }
     with open(os.path.join(sweep_root, "sweep_summary.json"), "w") as f:
@@ -361,9 +430,10 @@ def main(args):
     # ----------------------------
     if args.train_final:
         final_k = best.k
-        final_dir = os.path.join(args.outdir, args.name, f"final_k{final_k}")
-        logger.info("Training final model on full dataset (K=%d) → %s", final_k, final_dir)
-        args.n_modules = int(final_k)
+        final_dir = os.path.join(args.outdir, args.name, f"final_k{n_components}")
+        logger.info("Training final model on full dataset (selected K=%d, %d components) → %s",
+                    final_k, n_components, final_dir)
+        args.n_modules = int(n_components)
         args._phase = "final"
         epochs = args.final_epochs if args.final_epochs is not None else args.sweep_epochs
         create_safe_directory(final_dir, logger=logger)

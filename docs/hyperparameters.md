@@ -6,7 +6,8 @@ The active training workflow is configured through explicit CLI flags, primarily
 
 ## Model And Architecture
 
-- `--n-modules` default `20`
+- `--n-modules` default `None`: GMM components to train; when not given, 32 for gene-level input and 24 for transcript-level input (see [Choosing K](#choosing-k))
+- `--feature-level` default `None`: `gene` or `transcript`, which sets the default `--n-modules`; when not given, transcript if `--tx2gene` is given, otherwise gene
 - `--latent-dim` default `32`
 - `--hidden-dims` default `[512, 256, 128]`
 - `--dropout` default `0.1`
@@ -72,7 +73,11 @@ The active training workflow is configured through explicit CLI flags, primarily
 
 ## Choosing K
 
-`--n-modules` is the number of GMM components, not the final module count. Train with about three times the number of modules you expect (at least 20) and let `extract-modules` merge components whose eigengenes correlate; on the reference simulations this recovered small modules that a K equal to the true count absorbed into large ones, and raised ARI by 0.1–0.2. `bsvae-sweep-k` remains useful for picking the component count by held-out ELBO.
+`--n-modules` is the number of GMM components, not the final module count: `extract-modules` merges components whose eigengenes correlate. On the reference simulations, training more components than there were modules recovered small modules that a K equal to the true count absorbed into large ones, and raised ARI by 0.1–0.2.
+
+Leave `--n-modules` at its default: 32 components for gene-level input and 24 for transcript-level input. The level is `--feature-level`, or transcript when `--tx2gene` is given. The benchmark's K-default study chose these counts on simulated data with long-tailed module sizes and 12 or 24 planted modules (3,000 features, 150 samples), clean, with batch effects, and under postmortem-like RNA degradation with and without covariate and quality-surrogate adjustment. On held-out replicates the defaults scored on average 0.008 ARI (genes) and 0.006 ARI (transcripts) below the best fixed count for each dataset, and better than training three times the planted module count, which scored 0.023 and 0.095 below it. Larger inputs have not been tested yet.
+
+`bsvae-sweep-k` chooses `K` from the data instead, and is optional: in the same study it did no better than the defaults (0.018 ARI lower at gene level, 0.002 lower at transcript level) and trains a model per `K` and replicate. It chooses `K` by seed stability (the default, `--stability-reps 3`): the `K` whose held-out assignments agree best across replicates. That `K` is the base of the over-clustering, not an estimate of the module count. On the transcript-level reference simulations, which plant 12 modules, it was 4–8, and the final fit trains 3 × `K` components (at least 20; `--over-cluster-factor`, `--min-components`), as the benchmark's `bsvae_stability_k` row does. That row scored close to or above BSVAE given the planted count (see [Benchmarking](benchmarking.md)). Training the selected `K` as is (`--over-cluster-factor 1 --min-components 0`) is not recommended. Selecting by held-out ELBO (`--stability-reps 1`) left more features unassigned and scored lower in the benchmark.
 
 ## Practical Starting Points
 
@@ -91,19 +96,18 @@ Typical baseline, with the settings the benchmark study validated (`bsvae.benchm
 ```bash
 bsvae-train study1 \
   --dataset data/expression.csv \
-  --n-modules 48 \
   --epochs 150 --warmup-epochs 30 --hidden-dims "[256,128]" \
   --beta 2.0
 ```
 
-(`--n-modules 48` for roughly 16 expected modules; post-processing merges the rest.) The rest of the benchmarked configuration is the defaults: input normalisation, latent dimension 32, batch size 128, learning rate 5e-4, the entropy balance loss at strength 0.1 and separation strength 0.1.
+(Without `--n-modules`, gene-level input trains 32 components; post-processing merges the rest.) The rest of the benchmarked configuration is the defaults: input normalisation, latent dimension 32, batch size 128, learning rate 5e-4, the entropy balance loss at strength 0.1 and separation strength 0.1.
 
 Transcript-level data: train with the same settings, then pass the transcript-to-gene map to `extract-modules`, which applies gene coherence and runs the isoform-specific scan:
 
 ```bash
 bsvae-train iso1 \
   --dataset data/transcripts.csv \
-  --n-modules 48 \
+  --feature-level transcript \
   --epochs 150 --warmup-epochs 30 --hidden-dims "[256,128]" \
   --beta 2.0
 
@@ -115,11 +119,11 @@ bsvae-networks extract-modules \
   --output-dir results/iso1/modules
 ```
 
-`bsvae-train` reads `--tx2gene` only for the hierarchical loss and `--isoform-stratified`, so the training command leaves it out. `--covariates` (log library size and other technical covariates, samples in the first column) and `--max-target-corr 0.4` lower the null type-I error of the scan.
+`bsvae-train` reads `--tx2gene` only for the hierarchical loss, `--isoform-stratified` and the default component count, so the training command leaves it out and names the level with `--feature-level transcript` (24 components). `--covariates` (log library size and other technical covariates, samples in the first column) and `--max-target-corr 0.4` lower the null type-I error of the scan.
 
 On the reference simulations (`scripts/benchmark_sims.py`), `--beta` between 1 and 2 with input normalisation and no latent-correlation loss recovered modules best; `--latent-corr-strength 0.5`, which earlier runs used to counteract the over-weighted KL, lowers ARI now that the KL is scaled per element. The hierarchical loss (`--hier-strength` with `--isoform-stratified` and `--tx2gene`) is optional and off in the benchmarked configuration. Its benchmark row (`bsvae_hier`, `--hier-strength 0.05`) was scored without the gene-coherence step that `bsvae` applies: against BSVAE also scored without coherence (`bsvae_raw`), the hierarchical loss raised transcript-level ARI from 0.70 to 0.73, and the coherence step alone raised it to 0.78; the two together have not been benchmarked. The loss trades isoform-split detection for within-gene agreement: `--hier-strength 0.05` keeps most switched isoforms separable, while `--no-hier-corr-weight` forces isoforms together and halves split detection.
 
-Model-selection workflow:
+Optional model-selection workflow (on the K-default simulations it did no better than the defaults):
 
 ```bash
 bsvae-sweep-k sweep1 \
@@ -132,4 +136,4 @@ bsvae-sweep-k sweep1 \
   --beta 2.0
 ```
 
-`--final-epochs` defaults to `--sweep-epochs`, so set it to train the selected model for the full 150 epochs. With transcript-level data, add `--tx2gene` so the held-out split keeps each gene's isoforms together.
+The final model trains 3 × the selected `K` components (at least 20). `--final-epochs` defaults to `--sweep-epochs`, so set it to train the final model for the full 150 epochs. With transcript-level data, add `--tx2gene` so the held-out split keeps each gene's isoforms together.

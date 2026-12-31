@@ -5,8 +5,8 @@ This page describes the current end-to-end workflow for typical CLI users.
 ## Recommended Workflow
 
 1. Prepare a `features x samples` matrix.
-2. Run `bsvae-sweep-k` to choose the number of modules.
-3. Use the retrained `final_k<K>` model for downstream analysis.
+2. Train with `bsvae-train`, leaving `--n-modules` at its default: 32 Gaussian-mixture components for gene-level input, 24 for transcript-level input (`--feature-level`, or `--tx2gene`).
+3. Optionally, run `bsvae-sweep-k` to choose `K` by seed stability; it trains a final model with 3 × `K` components (at least 20). On the benchmark's K-default simulations it did no better than the defaults.
 4. Extract networks, module assignments, and latent outputs.
 5. Use `bsvae-simulate` when you need synthetic benchmarking.
 
@@ -18,11 +18,10 @@ Direct training:
 bsvae-train study1 \
   --dataset data/expression.csv \
   --epochs 120 \
-  --n-modules 24 \
   --latent-dim 32
 ```
 
-Recommended model-selection flow:
+Optional model-selection flow:
 
 ```bash
 bsvae-sweep-k sweep1 \
@@ -36,7 +35,9 @@ bsvae-sweep-k sweep1 \
 This creates:
 
 - sweep metrics in `results/sweep1/sweep_k/`
-- a final retrained model in `results/sweep1/final_k<K>/`
+- the final model in `results/sweep1/final_k<components>/`, where `<components>` is `final_n_components` in `sweep_summary.json`
+
+The examples below use the `study1` model; a sweep's final model works the same way.
 
 ## Post-Training Outputs
 
@@ -57,9 +58,9 @@ Sweep directories additionally contain:
 
 ```bash
 bsvae-networks extract-networks \
-  --model-path results/sweep1/final_k16 \
+  --model-path results/study1 \
   --dataset data/expression.csv \
-  --output-dir results/sweep1/final_k16/networks \
+  --output-dir results/study1/networks \
   --methods mu_cosine gamma_knn
 ```
 
@@ -69,9 +70,9 @@ Use `mu_cosine` when you want a graph based on latent-mean similarity. Use `gamm
 
 ```bash
 bsvae-networks extract-modules \
-  --model-path results/sweep1/final_k16 \
+  --model-path results/study1 \
   --dataset data/expression.csv \
-  --output-dir results/sweep1/final_k16/modules \
+  --output-dir results/study1/modules \
   --expr data/expression.csv \
   --soft-eigengenes
 ```
@@ -114,18 +115,18 @@ Export:
 
 ```bash
 bsvae-networks export-latents \
-  --model-path results/sweep1/final_k16 \
+  --model-path results/study1 \
   --dataset data/expression.csv \
-  --output results/sweep1/final_k16/latents
+  --output results/study1/latents
 ```
 
 Analyze:
 
 ```bash
 bsvae-networks latent-analysis \
-  --model-path results/sweep1/final_k16 \
+  --model-path results/study1 \
   --dataset data/expression.csv \
-  --output-dir results/sweep1/final_k16/latent_analysis \
+  --output-dir results/study1/latent_analysis \
   --kmeans-k 16 \
   --umap
 ```

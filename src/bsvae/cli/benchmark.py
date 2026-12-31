@@ -31,10 +31,13 @@ def build_parser() -> argparse.ArgumentParser:
                    help="Comma list of replicate indices to run (e.g. one per SLURM task); overrides --reps.")
     r.add_argument("--seeds", default="0", help="Comma list of method seeds (default: 0).")
     r.add_argument("--scenario-ids", default=None, help="Comma list to restrict scenarios.")
-    r.add_argument("--k-mode", choices=["oracle", "elbo", "stability"], default="oracle",
+    r.add_argument("--k-mode", choices=["oracle", "elbo", "stability", "bootstrap"], default="oracle",
                    help="oracle: the planted module count (times --over-cluster-factor); elbo / stability: K from one "
                         "held-out sweep per dataset (bsvae-sweep-k), selected by validation ELBO or by assignment "
-                        "stability across replicates. The methods bsvae_elbo_k / bsvae_stability_k force their mode.")
+                        "stability across seed replicates; bootstrap: stability across replicates that also train on "
+                        "a bootstrap resample of the samples (a second sweep). The methods bsvae_elbo_k / "
+                        "bsvae_stability_k / bsvae_bootstrap_k force their mode; a BSVAE method name ending in "
+                        "_oc<F> (e.g. bsvae_stability_k_oc2) trains with F instead of --over-cluster-factor.")
     r.add_argument("--k-grid", default=None, help="K grid of the sweep (comma list; default 4,6,8,12,16,24,32).")
     r.add_argument("--sweep-epochs", type=int, default=None, help="Epochs per sweep fit (default 60).")
     r.add_argument("--stability-reps", type=int, default=None,

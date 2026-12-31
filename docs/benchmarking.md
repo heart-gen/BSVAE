@@ -51,7 +51,9 @@ For a study across datasets, `bsvae-calibrate draws` samples plausible parameter
 | `bsvae_isoform` | the isoform-specific residual scan; scored on switched-isoform recall and precision |
 | `wgcna_raw`, `wgcna` | WGCNA without and with the same gene-coherence policy |
 | `wgcna_k<N>` | WGCNA's network cut into N clusters by spectral clustering of the TOM (a resolution-matched comparison) |
-| `bsvae_elbo_k`, `bsvae_stability_k` | `bsvae` with K selected from the data by held-out ELBO or by assignment stability (`--k-mode`) |
+| `bsvae_elbo_k`, `bsvae_stability_k`, `bsvae_bootstrap_k` | `bsvae` with K selected from the data by held-out ELBO, by assignment stability across seed replicates, or by stability across bootstrap resamples of the samples (`--k-mode`) |
+| `<bsvae method>_oc<F>` | that method trained with exactly F times its module count (no 20-component floor), e.g. `bsvae_stability_k_oc2` |
+| `<bsvae method>_c<N>`, `<bsvae method>_fpc<M>` | that method trained with exactly N components, or one component per M features (at least 20), whatever the module count, e.g. `bsvae_c24`, `bsvae_fpc100` |
 | `acorde`, `twn`, `usage_network`, `ica`, `nmf` | comparison methods; see the [CLI reference](cli.md) |
 
 The gene-level scenarios skip `bsvae_hier` and `bsvae_isoform` because they need a transcript-to-gene map.

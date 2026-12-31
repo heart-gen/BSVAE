@@ -95,10 +95,50 @@ def add_general_args(p: argparse.ArgumentParser) -> None:
                    help="Mixed-precision (bfloat16) forward pass on CUDA.")
 
 
+# Data-free defaults for the number of GMM components, by feature level. The benchmark's K-default study chose
+# them on simulated data with long-tailed module sizes and 12 or 24 planted modules (3,000 features, 150 samples),
+# under clean, batch and postmortem-like conditions: each was within the study's tolerance of the best fixed count
+# per dataset, and choosing K by seed stability (bsvae-sweep-k) did no better. extract-modules merges components
+# whose eigengenes correlate, so this is a number of components, not of modules.
+DEFAULT_N_COMPONENTS: Dict[str, int] = {"gene": 32, "transcript": 24}
+
+
+def feature_level(args) -> str:
+    """``--feature-level`` if given, else ``transcript`` when ``--tx2gene`` is given, else ``gene``."""
+    level = getattr(args, "feature_level", None)
+    if level:
+        return level
+    return "transcript" if getattr(args, "tx2gene", None) else "gene"
+
+
+def default_n_modules(args) -> int:
+    """``--n-modules`` if given, else the default for the feature level (:data:`DEFAULT_N_COMPONENTS`)."""
+    n = getattr(args, "n_modules", None)
+    return int(n) if n is not None else DEFAULT_N_COMPONENTS[feature_level(args)]
+
+
+def resolve_n_modules(args, logger: Optional[logging.Logger] = None) -> int:
+    """Set ``args.n_modules`` (and ``args.feature_level``) from the defaults when ``--n-modules`` was not given,
+    so the saved metadata records the count the model trained; returns it."""
+    level = feature_level(args)
+    if getattr(args, "n_modules", None) is None:
+        args.n_modules = DEFAULT_N_COMPONENTS[level]
+        if logger is not None:
+            logger.info("--n-modules not given: training %d GMM components, the %s-level default "
+                        "(--feature-level; extract-modules merges correlated components)", args.n_modules, level)
+    args.feature_level = level
+    return int(args.n_modules)
+
+
 def add_model_args(p: argparse.ArgumentParser) -> None:
     g = p.add_argument_group("model")
-    g.add_argument("--n-modules", "-K", type=int, default=20,
-                   help="Number of GMM components / biological modules (default: 20).")
+    g.add_argument("--n-modules", "-K", type=int, default=None,
+                   help="Number of GMM components to train; extract-modules merges components whose eigengenes "
+                        "correlate, so this is not the final module count (default: 32 for gene-level input, "
+                        "24 for transcript-level input; see --feature-level).")
+    g.add_argument("--feature-level", choices=sorted(DEFAULT_N_COMPONENTS), default=None,
+                   help="Whether the features are genes or transcripts; sets the default --n-modules "
+                        "(default: transcript when --tx2gene is given, otherwise gene).")
     g.add_argument("--latent-dim", "-z", type=int, default=32,
                    help="Latent space dimensionality D (default: 32).")
     g.add_argument("--hidden-dims", type=ast_eval, default=[512, 256, 128],
@@ -214,7 +254,7 @@ def model_kwargs(args, n_features: int) -> Dict:
     return dict(
         n_features=n_features,
         n_latent=args.latent_dim,
-        n_modules=args.n_modules,
+        n_modules=default_n_modules(args),
         hidden_dims=args.hidden_dims,
         dropout=args.dropout,
         use_batch_norm=args.use_batch_norm,

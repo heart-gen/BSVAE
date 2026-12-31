@@ -25,6 +25,7 @@ from bsvae.cli._common import (
     build_model,
     build_train_loader,
     build_trainer,
+    resolve_n_modules,
     setup_logging,
     training_metadata,
 )
@@ -73,6 +74,7 @@ def main(args):
     train_loader = build_train_loader(dataset, args, gene_groups, logger)
 
     # --- Model / losses / trainer ---
+    resolve_n_modules(args, logger)
     model = build_model(args, n_features).to(device)
     logger.info(
         "Model: %d features, %d latent dims, %d modules | params=%d",

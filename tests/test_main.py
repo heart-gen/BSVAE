@@ -58,7 +58,8 @@ def test_parse_args_defaults(fake_dataset_csv, tmp_path):
         "--no-cuda",
     ])
     assert args.name == "my_experiment"
-    assert args.n_modules == 20
+    assert args.n_modules is None          # resolved by feature level at training time
+    assert args.feature_level is None
     assert args.latent_dim == 32
     assert args.epochs == 100
     assert args.warmup_epochs == 20
@@ -104,6 +105,30 @@ def test_main_trains_and_saves(fake_dataset_csv, tmp_path):
     from bsvae.utils.modelIO import load_metadata
     meta = load_metadata(exp_dir)
     assert meta["n_modules"] == 3
+
+
+def test_main_default_components_by_feature_level(tmp_path):
+    """Without --n-modules the model trains 32 components on gene-level input and 24 on transcript-level input
+    (--feature-level, or --tx2gene), and the metadata records the count and the level."""
+    from bsvae.utils.modelIO import load_metadata
+    df = pd.DataFrame(np.random.randn(80, 6), index=[f"ENST{i:011d}" for i in range(80)],
+                      columns=[f"sample_{j}" for j in range(6)])
+    data = tmp_path / "expr.csv"
+    df.to_csv(data)
+    tx = tmp_path / "tx2gene.tsv"
+    pd.DataFrame({"transcript_id": df.index, "gene_id": [f"ENSG{i // 2:011d}" for i in range(80)]}).to_csv(
+        tx, sep="\t", index=False)
+    base = ["--dataset", str(data), "--outdir", str(tmp_path), "--epochs", "2", "--warmup-epochs", "1",
+            "--transition-epochs", "1", "--latent-dim", "4", "--hidden-dims", "[8]", "--batch-size", "16",
+            "--no-cuda", "--no-eval", "--no-progress-bar"]
+    cases = {"gene_run": ([], 32, "gene"),
+             "level_run": (["--feature-level", "transcript"], 24, "transcript"),
+             "tx2gene_run": (["--tx2gene", str(tx)], 24, "transcript"),
+             "explicit_run": (["--tx2gene", str(tx), "--n-modules", "5"], 5, "transcript")}
+    for name, (extra, n, level) in cases.items():
+        main(parse_args([name] + base + extra))
+        meta = load_metadata(str(tmp_path / name))
+        assert (meta["n_modules"], meta["feature_level"]) == (n, level), name
 
 
 def _isoform_base_args(dataset, outdir, name="run"):

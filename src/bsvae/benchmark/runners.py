@@ -250,6 +250,7 @@ def run_bsvae(
     device=None,
     postprocess: bool = True,
     over_cluster_factor: Optional[float] = OVER_CLUSTER_FACTOR,
+    min_components: int = MIN_OVER_CLUSTER_K,
 ) -> MethodResult:
     """
     Train BSVAE on a features × samples matrix and return post-processed
@@ -258,6 +259,8 @@ def run_bsvae(
     ``n_modules`` is the expected number of modules; the GMM itself is trained
     with ``over_cluster_k(n_modules)`` components when ``over_cluster_factor``
     is set (``None`` or ``postprocess=False`` trains exactly ``n_modules``).
+    ``min_components`` is the floor of that count (default 20); 0 trains exactly
+    ``over_cluster_factor`` times ``n_modules``.
     """
     import torch
     from torch import optim
@@ -276,7 +279,8 @@ def run_bsvae(
     cfg = dict(train_cfg or {})
     k_train = int(n_modules)
     if postprocess and over_cluster_factor:
-        k_train = over_cluster_k(int(n_modules), over_cluster_factor, n_features=expr.shape[0])
+        k_train = over_cluster_k(int(n_modules), over_cluster_factor, minimum=int(min_components),
+                                 n_features=expr.shape[0])
     cfg["n_modules"] = k_train
     cfg["seed"] = int(seed)
     if tx2gene is not None and (cfg.get("hier_strength", 0.0) > 0 or cfg.get("isoform_stratified", False)):
