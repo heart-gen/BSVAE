@@ -2,7 +2,9 @@
 
 BSVAE ships a benchmark harness (`bsvae-benchmark`), a simulator (`bsvae-simulate`) and a set of evaluation scripts under `scripts/`. The full study that uses them, with SLURM drivers, task tables and the committed result tables, lives in the companion repository [`bsvae-benchmarking`](https://github.com/heart-gen/bsvae-benchmarking), which pins BSVAE to a release tag (`env/bsvae_version.txt`). This page describes the workflow and the files it produces, so you can run a small version locally or reproduce the study on a cluster.
 
-All benchmark data are **simulated** (the simulator is calibrated to GTEx v11 negative-binomial parameters, `scripts/gtex_calibrated_params.json`). Real-data analyses use the CLI chain in the [Tutorial](tutorial.md).
+All benchmark data are **simulated**. Real-data analyses use the CLI chain in the [Tutorial](tutorial.md).
+
+**Simulated depth.** The simulator's default negative-binomial parameters come from a legacy fit to GTEx v11 Whole Blood gene reads (`scripts/gtex_calibrated_params.json`). That fit divided by library size twice, so its baseline is on the log-CPM scale, not counts: `baseline_log_mean = 2.64` means about 14 reads per gene at a typical library, far shallower than bulk RNA-seq. Its dispersion size θ was also biased low (more overdispersion than the data), and the module signal was fitted to an assumed within-module correlation rather than one measured on the data. Results produced with the defaults, including those below, were therefore simulated with more Poisson noise than real data. To simulate at a real dataset's depth, dispersion and co-expression strength, fit the simulator with `bsvae-calibrate` (section 2). The defaults themselves stay as they are until a pre-registered study over many calibrated draws supports a change.
 
 ## 1. Run a small benchmark locally
 
@@ -28,7 +30,18 @@ Two options change what is being compared:
 - `--over-cluster-factor` (default 3) sets the number of GMM components: BSVAE is trained with the true module count of the scenario times this factor and post-processing merges back. By default the harness takes the count from the simulation (`--k-mode oracle`); `--k-mode elbo|stability` and the methods `bsvae_elbo_k` / `bsvae_stability_k` choose it from the data with one `bsvae-sweep-k` per dataset (see the [CLI reference](cli.md)); on real data choose it as in [Choosing K](hyperparameters.md#choosing-k).
 - `--no-normalize-input` turns off the per-feature z-scoring of the input that the harness applies before encoding (on by default for BSVAE methods, as on `bsvae-train`, which takes the same flag).
 
-## 2. Methods
+## 2. Calibrate the simulator to a dataset
+
+`bsvae-calibrate fit` takes a raw count matrix (and `tx2gene` for transcripts), reports the recovery to expect at that dataset's sample size, co-expression strength and depth before any tuning, warns when the data lies outside the benchmarked range, and then fits the simulator so that the same summaries computed on simulated counts match the data. Its `calibrated_config.json` is an ordinary scenario config:
+
+```bash
+bsvae-calibrate fit --counts tx_counts.tsv.gz --tx2gene tx2gene.tsv --outdir cal/dlpfc   # report.md first, then the fit
+bsvae-benchmark run --config cal/dlpfc/calibrated_config.json --outdir results/bench_dlpfc --methods bsvae,wgcna
+```
+
+For a study across datasets, `bsvae-calibrate draws` samples plausible parameter sets around several fits, `bsvae-benchmark run` benchmarks them, and `bsvae-calibrate build-reference` turns the results into a reference table that later reports look up (`--reference`). See the [CLI reference](cli.md#bsvae-calibrate) for the options and what is fitted.
+
+## 3. Methods
 
 | Method | What it is |
 | --- | --- |
@@ -45,7 +58,7 @@ Two options change what is being compared:
 
 The gene-level scenarios skip `bsvae_hier` and `bsvae_isoform` because they need a transcript-to-gene map.
 
-## 3. What a replicate contains
+## 4. What a replicate contains
 
 `bsvae-simulate generate-grid` (or `generate-scenario` for one replicate) writes, per replicate:
 
@@ -82,13 +95,13 @@ and each BSVAE method directory holds:
 
 WGCNA methods write `eigengenes.csv` (`sample_id, ME*`).
 
-## 4. Metrics
+## 5. Metrics
 
 Scores are grey-aware: `ari_all` / `nmi_all` treat unassigned features as their own label, `ari_assigned` / `nmi_assigned` drop features that are grey on either side. Also reported are grey precision and recall, best-match Jaccard and F1, and (transcript level) `gene_ari`, switched-isoform recall and precision.
 
 **Matched-coverage metrics.** A method that leaves many features unassigned can score a high `ari_assigned` by being selective, so ARIs at different coverage are not comparable. Every label method is therefore also scored after abstaining on its lowest own-module-kME features at unassigned fractions of 5-50% (`ari_at_grey_*`, computed by `bsvae.simulation.metrics.coverage_metrics` and included in `summarize`), and the companion collector adds the ARI on the common support, the features that every compared method assigns. At equal coverage BSVAE leads WGCNA and acorde on the transcript-level scenarios (see below).
 
-## 5. Run it on a cluster
+## 6. Run it on a cluster
 
 The companion repository wraps the harness in SLURM array jobs. Each array task reads one row of a TSV task table (`SLURM_ARRAY_TASK_ID + TASK_OFFSET`) and runs
 
@@ -111,7 +124,7 @@ The study is organised in stages, each with its own `_h/` job scripts and `_m/` 
 
 Environment variables the wrappers honour: `BSVAE_ENV`, `BSVAE_SRC`, `EPOCHS` (150), `METHODS`, `SEEDS` (10), `ARRAY_THROTTLE`, `REFRESH_TASKS=1` (rebuild the task tables), `ROWS=r,r,...` (run selected rows). On the PSC cluster used for the study, jobs request `--cpus-per-task` and memory scales with it (2000 MB per CPU), so do not pass `--mem`. See [HPC](hpc.md) for a generic SLURM pattern.
 
-Other scripts in `scripts/` you can run directly: `benchmark_sims.py` (seven laptop-sized reference scenarios), `benchmark_confounding.py` (abundance-only, usage-only and switch-versus-usage sets), `benchmark_rare_isoforms.py` (recovery of low-abundance switched isoforms and the remedies tried; the residual scan uses the production call rule, FDR only with the library-size covariate, and per-isoform tables are written for re-grading), and `calibrate_nb_from_gtex.py` (refits the simulator's negative-binomial parameters from GTEx).
+Other scripts in `scripts/` you can run directly: `benchmark_sims.py` (seven laptop-sized reference scenarios), `benchmark_confounding.py` (abundance-only, usage-only and switch-versus-usage sets), `benchmark_rare_isoforms.py` (recovery of low-abundance switched isoforms and the remedies tried; the residual scan uses the production call rule, FDR only with the library-size covariate, and per-isoform tables are written for re-grading). Fitting the simulator to real data is `bsvae-calibrate` (section 2), which replaces `calibrate_nb_from_gtex.py`.
 
 ### The defaults sweep
 
@@ -122,7 +135,7 @@ python scripts/benchmark_defaults.py --outdir results/defaults/base --seeds 0 \
   --epochs 150 --loo approx --covariates on,off --target-corrs none,0.4
 ```
 
-## 6. Reading the results
+## 7. Reading the results
 
 The collector writes gzipped TSVs that load directly with pandas:
 
@@ -141,7 +154,7 @@ mc = pd.read_csv("06_collect/_m/matched_coverage_all.tsv.gz", sep="\t",
 | `calibration_*`, `pooling_*` | residual-scan type-I error and multi-region pooling |
 | `defaults_residual_*`, `defaults_assignment_*` | the defaults sweeps and the decision tables |
 
-## 7. Headline results
+## 8. Headline results
 
 Means over 10 replicates and the 24 isoform scenarios of the study (`recovery_isoform`) or the 6 scenarios of the gene-level grid (`recovery_gene`), 12 planted modules and 150 samples in every scenario, BSVAE trained for 150 epochs. These are simulation results, shown to illustrate the outputs and not as a claim about real data.
 

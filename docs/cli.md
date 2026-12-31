@@ -507,3 +507,72 @@ Comparison methods (`bsvae.benchmark.methods`):
 - `twn`: transcriptome-wide network (Saha et al. 2017) — a sparse Gaussian graphical model over gene total expression and isoform ratios with the paper's penalty structure (λ_tt 0.5, λ_ti 0.4, λ_ii 0.4, within-gene λ_s 0.05), solved with the R `glasso` package instead of the original MATLAB QUIC; within-gene edges are removed as in the original. It yields edges, not modules, so it is scored with edge metrics: `edge_tt_precision` (gene–gene edges within one true module), `edge_tt_recall` (against the simulator's top within-module pairs), `edge_ti_switched_precision/recall` (isoform-ratio edges of switched or usage-regulated isoforms to genes of their target module) and `edge_ti_unswitched_false_rate` (unswitched isoforms with a cross-module gene edge). Module methods get the same gene-level edge metrics from their labels (`edges_from_labels`: top-10 correlated gene pairs within each module) so TWN can be compared. Needs `Rscript` with `glasso`.
 
 `run` writes one row per (scenario, replicate, method, seed) to `results.tsv` as soon as it finishes (resumable with the same command), per-run outputs under `scenarios/<id>/rep_<r>/methods/<method>/seed_<s>/`, and `summary.tsv` (mean ± sd per scenario and method). BSVAE options (`--epochs`, `--latent-dim`, `--hier-strength`, `--isoform-stratified`, ...), post-processing options (`--min-gamma`, `--min-module-size`, `--merge-cut-height`, `--no-postprocess`) and WGCNA options (`--wgcna-network-type`, `--wgcna-soft-power`, `--wgcna-min-module-size`, `--wgcna-merge-cut-height`, `--wgcna-threads`) can be overridden. `scripts/benchmark_sims.py` drives the same harness over seven laptop-sized reference scenarios; `scripts/benchmark_confounding.py` runs the abundance-confounding sets (abundance-only, usage-only, usage-to-gene-signal ratio, switch versus usage) and stratifies false divergence by isoform abundance; `scripts/benchmark_preservation.py` measures reproducibility across random initialisations, donor bootstraps, an independent cohort and a partially changed tissue (ARI, module preservation Z_density / cor_kME, and reproducibility of isoform-specific divergence for genes with and without a true switch). `scripts/benchmark_calibration.py` measures the type-I error and replication of the residual scan, `scripts/benchmark_pooling.py` the gain from pooling regions with `target-genes-combine`, `scripts/benchmark_rare_isoforms.py` recovery of low-abundance switched isoforms, and `scripts/benchmark_defaults.py` sweeps the residual-scan settings (`--loo`, `--covariates`, `--target-corrs`, `--designs`). Every label method is also scored after abstaining on its lowest-kME features (`ari_at_grey_*`, `coverage_metrics`), so methods that leave many features unassigned can be compared at matched coverage. See [Benchmarking](benchmarking.md).
+
+## `bsvae-calibrate`
+
+Fits the count simulator to a real raw-count matrix, so benchmarks run at that dataset's depth, dispersion, sample size and co-expression strength, and reports the recovery to expect at that setting **before any tuning**. Subcommands: `fit`, `report`, `draws`, `build-reference`.
+
+```bash
+# transcript-level (nb_isoform_modules) from raw transcript counts
+bsvae-calibrate fit --counts tx_counts.tsv.gz --tx2gene tx2gene.tsv --outdir cal/brain_dlpfc
+# gene-level (nb_latent_modules), one GTEx tissue, pre-tuning report only
+awk -F'\t' 'NR==1 {for (i = 1; i <= NF; i++) if ($i == "SMTSD") c = i; next} $c == "Whole Blood" {print $1}' \
+  GTEx_SampleAttributesDS.txt > blood.txt
+bsvae-calibrate fit --counts GTEx_gene_reads.gct.gz --samples blood.txt --outdir cal/blood --report-only
+bsvae-simulate generate-grid --config cal/brain_dlpfc/calibrated_config.json --outdir results/sim_dlpfc --reps 10
+```
+
+### `fit`
+
+Reads raw counts (features × samples: CSV, TSV or GCT, gzipped or not, or HDF5/h5ad; only the selected sample columns are loaded), maps transcripts with `--tx2gene` (unmapped ones are dropped and counted), filters at the level the simulator generates (genes, or transcripts for the isoform family) and caps the gene count by subsampling whole genes. It then:
+
+1. computes data summaries on the count scale (median-of-ratios size factors, so the simulator's `baseline_log_mean` is the log count of a typical library): mean and spread of gene log means, spread of log size factors, the trend of method-of-moments log dispersion on log mean (level, slope, residual SD), the median top-k (10) neighbour Pearson correlation of log expression with its sample-permuted null, and for transcripts the median top-isoform share and the spread of log(top/second) shares;
+2. writes the **pre-tuning report** (`report.md`, `report.json`): the summaries, direct estimates, warnings that need only the data (few samples, library sizes spread more than tenfold, under-dispersed counts that look normalised, co-expression barely above its permuted null, transcript IDs without `--tx2gene`), and the **expected recovery** at the data's sample size, co-expression strength, depth (and isoforms per gene), looked up in a reference table of benchmark runs: the median and 10–90 % range of each method's assigned ARI, gene ARI and switch detection over the 10 nearest benchmarked draws, with a warning when the data lies outside the benchmarked range on any axis or farther from every draw than the reference's own spacing. `--report-only` stops here;
+3. fits the simulator by matching the same summaries computed on simulated counts at the data's dimensions (common random numbers, Levenberg–Marquardt on the mismatch in Monte Carlo SDs, a weak prior around the starting values), and writes `calibrated_config.json` (a scenario config that `bsvae-simulate generate-grid` takes as it is), `summaries.tsv` (data, fitted simulation, mismatch), `fit_history.tsv`, optionally `bootstrap.tsv`, and the final report with standard errors, misfits (a summary more than 2 Monte Carlo SDs off), weakly identified parameters and parameters at a bound.
+
+Fitted keys: `baseline_log_mean`, `baseline_log_sd`, `libsize_log_sd`, `dispersion_intercept`, `dispersion_slope`, `dispersion_sd`, `signal_scale`, and for transcripts `dominant_isoform_frac`, `iso_offset_sd` and `isoforms_per_gene` (truncated geometric fitted directly). Module count, module sizes, null fraction, factor correlation, overlap and switching cannot be identified from these summaries; they come from `--base-config` and the fitted signal is conditional on them (listed under "Fixed, not fitted"). Batch confounding and dropout are not taken from it: every calibration simulation runs with `confounding: none` and `dropout_mode: off`, and `calibrated_config.json` is written with those values, so counts generated from it and the `--recovery-reps` check use the observation model whose summaries and mismatch are reported. A base config that enables either gets a warning in the report; add them back as `grid` or `stress` entries of the calibrated config to benchmark with them.
+
+- `--counts` (required) and `--outdir` (required)
+- `--tx2gene` default `None`: with it the transcript-level `nb_isoform_modules` family is calibrated (or transcripts are summed to genes with `--family nb_latent_modules`)
+- `--samples` / `--exclude-samples` default `None`: files with one sample id per line
+- `--max-samples` default `None`: seeded random subset of at most this many samples
+- `--family` default `auto`: `nb_isoform_modules` when `--tx2gene` is given, otherwise `nb_latent_modules`
+- `--min-cpm` default `1.0`: mean CPM filter at the simulated level
+- `--max-genes` default `5000`: cap on genes (whole genes, with all their transcripts)
+- `--base-config` default `None`: config supplying the keys that are not fitted (default: the family's `init-config` starter)
+- `--n-modules` default `None`: module count of the calibration simulations (default: the base config's)
+- `--covariates` default `None`: sample covariates regressed from log expression of the data and every simulation before the co-expression summary, so batch is not fitted as module signal; `--covariate-columns` selects columns
+- `--target-r` default `None`: match the simulated within-module correlation to this value instead of the data's top-k neighbour correlation
+- `--sim-reps` default `2`: simulated replicates averaged per evaluation
+- `--max-iter` default `20`
+- `--tol` default `0.5`: stop when every fitted summary is within this many Monte Carlo SDs
+- `--bootstrap` default `0`: sample bootstraps for parameter intervals (mapped through the final Jacobian, no further simulation)
+- `--reference` default `None`: recovery reference table (default: the packaged one)
+- `--recovery-reps` default `0`: also simulate this many replicates at the calibrated parameters (`--recovery-features`, default `2000`) and run `--recovery-methods` (default `bsvae`) on them, for recovery at exactly these parameters
+- `--seed` default `13`
+
+The packaged reference is a **starter** table (both families, 100–500 samples, 1,500 features, BSVAE and WGCNA at harness defaults, 31 draws per family with one replicate each, over a box from the legacy shallow depth to typical bulk depth); the report says so. Build a larger one with `draws` and `build-reference` and pass it with `--reference`.
+
+### `report`
+
+Re-grades an existing fit against another reference without refitting: `bsvae-calibrate report --fit-dir cal/blood --reference ref.tsv`.
+
+### `draws`
+
+Samples plausible parameter sets as a Latin hypercube over the box spanned by one or more fits (fitted values ± 2 SE and bootstrap intervals, widened by `--widen`), with ranges for the keys the data cannot identify from `--vary key=lo:hi` (repeatable; `key=v` fixes one), and writes a scenario config with one `stress` entry per draw plus a `_draws.tsv` table.
+
+```bash
+bsvae-calibrate draws --fits cal/dlpfc cal/caudate cal/hippocampus --n 200 --out study/draws.json
+bsvae-benchmark run --config study/draws.json --outdir study/bench --methods bsvae,wgcna
+bsvae-calibrate build-reference --bench-dir study/bench --out study/ref.tsv --label brain_v1
+```
+
+- `--n` default `200`
+- `--n-samples` default `100,150,300,500`: assigned to draws in balanced rotation
+- `--n-features` default `1500`: features per draw (for the isoform family, transcripts in expectation: each draw gets the matching gene count)
+- `--widen` default `0.25`
+- `--seed` default `13`
+
+### `build-reference`
+
+Joins `bsvae-benchmark run` outputs (`results.tsv`, mean over method seeds, failed rows dropped) with the summaries of each scenario's simulated counts into a reference table, and writes its provenance (label, BSVAE version, sources, summary settings) to a JSON file beside it. `--bench-dir` is repeatable; `--methods` (default `None`, all) keeps a subset; `--label` default `custom`. Scenario ids restart in every benchmark (`S001__draw_000` ...), so each row carries a `source` column (the directory name, with parent directories where names repeat) and a draw is identified by (`source`, `scenario_id`, `rep`); the same directory given twice is an error. A table without `source` is still read, with a warning when its scenario ids repeat.
