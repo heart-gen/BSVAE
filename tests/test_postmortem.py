@@ -69,6 +69,41 @@ def test_isoform_share_sets_within_gene_agreement():
     assert sibling_corr(1.0) > sibling_corr(0.0) + 0.2
 
 
+def test_complete_isoform_share_gives_siblings_identical_loadings():
+    """pm_isoform_share 1: every isoform of a gene has the same degradation loadings (direction and
+    sensitivity), so degradation moves siblings together and leaves isoform ratios unchanged."""
+    from bsvae.simulation.postmortem import postmortem_effects
+    rng = np.random.default_rng(0)
+    gene_of_tx = np.repeat(np.arange(150), 3)                      # 150 genes x 3 isoforms
+    n = 80
+    kw = dict(condition=rng.integers(0, 2, n), batch=np.zeros(n, dtype=int), seed=11, gene_of_feature=gene_of_tx)
+    cfg = dict(postmortem="moderate", pm_age_frac=0.0, pm_sex_frac=0.0)   # degradation only
+    full = postmortem_effects(n, gene_of_tx.size, cfg=dict(cfg, pm_isoform_share=1.0), **kw)
+    sens = full["sensitivity"].reshape(150, 3)
+    assert (sens[:, 0] > 0).any() and np.allclose(sens, sens[:, :1])
+    eta = full["eta"].reshape(n, 150, 3)
+    assert np.allclose(eta, eta[:, :, :1])                         # identical response within each gene
+    part = postmortem_effects(n, gene_of_tx.size, cfg=dict(cfg, pm_isoform_share=0.5), **kw)
+    s = part["sensitivity"].reshape(150, 3)
+    assert not np.allclose(s[s[:, 0] > 0], s[s[:, 0] > 0][:, :1])  # below 1 siblings differ
+    # the share does not change the law of a transcript's sensitivity (log-normal, sdlog 0.5)
+    for r in (full, part):
+        ls = np.log(r["sensitivity"][r["sensitivity"] > 0])
+        assert 0.3 < ls.std() < 0.8
+
+
+def test_gene_level_and_zero_share_loadings_ignore_the_gene_scale():
+    """Without siblings (gene level), or at share 0, the sensitivity is the per-feature draw alone."""
+    from bsvae.simulation.postmortem import postmortem_effects
+    rng = np.random.default_rng(1)
+    n, m = 40, 200
+    kw = dict(condition=rng.integers(0, 2, n), batch=np.zeros(n, dtype=int), seed=5)
+    cfg = dict(postmortem="moderate", pm_isoform_share=0.0)
+    flat = postmortem_effects(n, m, cfg=cfg, **kw)                                   # gene level
+    ident = postmortem_effects(n, m, cfg=cfg, gene_of_feature=np.arange(m), **kw)   # one transcript per gene
+    assert np.array_equal(flat["eta"], ident["eta"])
+
+
 def test_second_cohort_keeps_loadings_and_redraws_samples():
     a = simulate_params(dict(ISO, postmortem="moderate"), 4)
     b = simulate_params(dict(ISO, postmortem="moderate", sample_seed=77), 4)

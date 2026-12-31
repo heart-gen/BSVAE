@@ -19,11 +19,14 @@ pm_affected_frac
     Fraction of genes whose transcripts respond to degradation (moderate 0.5, severe 0.7).
 pm_isoform_share
     Transcript level: share of a transcript's degradation response it has in common with the other
-    isoforms of its gene (default 0.5; 1 makes the response gene-level). Below 1, degradation shifts
-    isoform ratios within a gene, which resembles isoform switching.
+    isoforms of its gene, in both the direction of its loadings and its log sensitivity (default 0.5;
+    1 gives every isoform of a gene the same loadings, so the response is gene-level and degradation
+    leaves isoform ratios unchanged). Below 1, degradation shifts isoform ratios within a gene, which
+    resembles isoform switching.
 pm_sensitivity_sdlog
     Spread (log scale) of the per-feature sensitivity, so a few transcripts are far more sensitive
-    than most (default 0.5).
+    than most (default 0.5). At transcript level the gene part of the log sensitivity has the same
+    spread, so each transcript's sensitivity follows the same log-normal law at any share.
 pm_condition_corr
     Correlation of the hidden degradation state with the condition (diagnosis) label
     (moderate 0.2, severe 0.4).
@@ -156,7 +159,11 @@ def postmortem_effects(
     dim_weight = np.array([1.0] + [0.5] * (n_dims - 1))
 
     # Feature loadings: genes are affected or not; at transcript level isoforms of a gene share part
-    # of their response; a log-normal scale gives a heavy-tailed sensitivity.
+    # of their response; a log-normal scale gives a heavy-tailed sensitivity. Both the direction and
+    # the log scale are split between a gene part and a transcript part in proportion
+    # pm_isoform_share, so 1 gives every isoform of a gene the same loading (degradation then leaves
+    # isoform ratios unchanged) and each transcript's sensitivity keeps the same log-normal law.
+    has_siblings = gene_of_feature is not None
     if gene_of_feature is None:
         gene_of_feature = np.arange(n_features)
     n_genes = int(gene_of_feature.max()) + 1 if n_features else 0
@@ -165,7 +172,13 @@ def postmortem_effects(
     G = rf.normal(size=(n_genes, n_dims))
     iso = rf.normal(size=(n_features, n_dims))
     B = np.sqrt(share) * G[gene_of_feature] + np.sqrt(1.0 - share) * iso
-    scale = np.exp(rf.normal(0.0, float(p["pm_sensitivity_sdlog"]), size=n_features))
+    sdlog = float(p["pm_sensitivity_sdlog"])
+    log_scale = rf.normal(0.0, sdlog, size=n_features)
+    if has_siblings and share > 0:
+        # the gene part has its own stream, so the draws after it (age, sex) are unchanged
+        gene_log_scale = np.random.default_rng([int(seed), _SALT, 2]).normal(0.0, sdlog, size=n_genes)
+        log_scale = np.sqrt(share) * gene_log_scale[gene_of_feature] + np.sqrt(1.0 - share) * log_scale
+    scale = np.exp(log_scale)
     B *= scale[:, None]
     B[~affected_gene[gene_of_feature]] = 0.0
     eta = float(p["pm_degradation_sd"]) * (D * dim_weight) @ B.T
