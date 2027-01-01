@@ -47,7 +47,7 @@ For development, use Poetry: `poetry install --with dev --extras "anndata yaml"`
 
 ## Input Data Contract
 
-Training and most downstream commands expect an expression matrix in `features x samples` orientation:
+Training and most downstream commands expect an expression matrix in `features x samples` orientation (`.h5ad` files are the exception; see the loaders below):
 
 - rows are features such as genes or transcripts
 - columns are sample IDs
@@ -60,10 +60,9 @@ Do not standardise features yourself. `bsvae-train` and `bsvae-sweep-k` z-score 
 
 Supported loaders:
 
-- `.csv` / `.csv.gz`
-- `.tsv` / `.tsv.gz`
-- `.h5` / `.hdf5`
-- `.h5ad` with optional `anndata`
+- `.csv` / `.csv.gz` and `.tsv` / `.tsv.gz`: features x samples, as above. Transpose a samples x features table before writing it.
+- `.h5` / `.hdf5`: the matrix (key `data`, `matrix` or `X`) is read as stored, so it must be features x samples; optional `features` and `samples` datasets hold the IDs. Transpose a samples x features matrix before writing it.
+- `.h5ad` with optional `anndata`: keep AnnData's standard samples x features layout (`obs` = samples, `var` = features). The loader transposes `adata.X` itself and takes feature IDs from `var_names` and sample IDs from `obs_names`. Do not transpose the AnnData object first: BSVAE would then train on samples as features and can return plausible but meaningless modules.
 
 ## CLI Entry Points
 

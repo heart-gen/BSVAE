@@ -44,7 +44,8 @@ def parse_args(cli_args=None):
         formatter_class=FormatterNoDuplicate,
     )
     p.add_argument("name", type=str, help="Experiment name (output subdirectory).")
-    p.add_argument("--dataset", required=True, help="Expression matrix (features × samples). CSV/TSV/HDF5/h5ad.")
+    p.add_argument("--dataset", required=True, help="Expression matrix: features × samples for CSV/TSV/HDF5; "
+                   ".h5ad keeps AnnData's samples × features layout (transposed on load).")
     add_sample_subset_args(p)
     p.add_argument("--epochs", type=int, default=100)
     add_general_args(p)

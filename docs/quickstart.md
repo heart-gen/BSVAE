@@ -4,7 +4,7 @@ For a longer guided workflow, see the [Tutorial](tutorial.md). For flag-by-flag 
 
 ## 1. Prepare Data
 
-Input must be an expression matrix in `features x samples` orientation.
+Input must be an expression matrix in `features x samples` orientation. The exception is `.h5ad`: keep AnnData's samples x features layout, because BSVAE transposes it on load, and do not transpose the AnnData object first. See [Confirm The Data Layout](tutorial.md#1-confirm-the-data-layout) for each format.
 
 - rows are features
 - columns are samples
