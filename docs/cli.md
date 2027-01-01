@@ -27,7 +27,7 @@ Common options:
 - `--warmup-epochs` default `20`
 - `--transition-epochs` default `10`
 - `--freeze-gmm-epochs` default `0`
-- `--n-modules` default `None`: GMM components to train; when not given, 32 for gene-level input and 24 for transcript-level input (see [Choosing K](hyperparameters.md#choosing-k))
+- `--n-modules` default `None`: GMM components to train; when not given, 24 for transcript-level input and, for gene-level input, 32 growing with the number of genes (32 × (genes / 3,000)^0.5 on a log grid, at least 32: 64 at 10,000 genes, 96 at 20,000; see [Choosing K](hyperparameters.md#choosing-k))
 - `--feature-level` default `None`: `gene` or `transcript`, which sets the default `--n-modules`; when not given, transcript if `--tx2gene` is given, otherwise gene
 - `--latent-dim` default `32`
 - `--hidden-dims` default `[512, 256, 128]`
@@ -169,7 +169,7 @@ bsvae-networks extract-modules \
 
 By default the GMM assignments are post-processed the way WGCNA post-processes a tree cut: modules smaller than `--min-module-size` are dissolved, modules whose eigengenes correlate above `1 - --merge-cut-height` are merged, and features whose summed responsibility for their merged module is below `--min-gamma` become unassigned ("grey", label `-1`). The cutoff is applied after merging so that a member whose responsibility is spread over several components of one over-clustered module is judged by their total (merging and kME need `--expr`).
 
-Because merging consolidates split modules, train with more components than the modules you expect: K-means initialisation gives centroids to the largest modules first, so small modules only get a component of their own when K is larger than the module count. The `bsvae-train` defaults (32 components for gene-level input, 24 for transcript-level input) do this without a module count; the benchmark harness, given the planted count, trains three times it (`--over-cluster-factor`, default 3).
+Because merging consolidates split modules, train with more components than the modules you expect: K-means initialisation gives centroids to the largest modules first, so small modules only get a component of their own when K is larger than the module count. The `bsvae-train` defaults (24 components for transcript-level input; for gene-level input 32, growing with the number of genes to 96 at 20,000) do this without a module count; the benchmark harness, given the planted count, trains three times it (`--over-cluster-factor`, default 3).
 
 Options:
 

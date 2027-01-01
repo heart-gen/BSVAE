@@ -6,7 +6,7 @@ BSVAE is a CLI-first workflow for feature-level module discovery in omics data. 
 
 | Command | Purpose |
 | --- | --- |
-| `bsvae-train` | Train a `GMMModuleVAE` on a `features x samples` matrix (32 Gaussian-mixture components by default for genes, 24 for transcripts) |
+| `bsvae-train` | Train a `GMMModuleVAE` on a `features x samples` matrix (by default 24 Gaussian-mixture components for transcripts; for genes 32, growing with the number of genes to 96 at 20,000) |
 | `bsvae-sweep-k` | Optional: select `K` by seed stability of held-out assignments (or held-out ELBO) and train the final model with 3 × `K` components |
 | `bsvae-networks` | Extract networks, modules (with gene coherence and the isoform-specific scan at transcript level), latents, targeted-gene tests and cross-cohort combination from a trained model |
 | `bsvae-calibrate` | Fit the count simulator to a real raw-count matrix and report the module recovery to expect at that dataset's sample size, signal and depth, before any tuning |

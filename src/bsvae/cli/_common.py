@@ -12,7 +12,8 @@ from __future__ import annotations
 import argparse
 import ast
 import logging
-from typing import Dict, List, Optional, Sequence
+import math
+from typing import Dict, List, Optional, Sequence, Tuple
 
 import torch
 from torch.utils.data import DataLoader
@@ -95,12 +96,31 @@ def add_general_args(p: argparse.ArgumentParser) -> None:
                    help="Mixed-precision (bfloat16) forward pass on CUDA.")
 
 
-# Data-free defaults for the number of GMM components, by feature level. The benchmark's K-default study chose
-# them on simulated data with long-tailed module sizes and 12 or 24 planted modules (3,000 features, 150 samples),
-# under clean, batch and postmortem-like conditions: each was within the study's tolerance of the best fixed count
-# per dataset, and choosing K by seed stability (bsvae-sweep-k) did no better. extract-modules merges components
-# whose eigengenes correlate, so this is a number of components, not of modules.
+# Data-free defaults for the number of GMM components, by feature level, from the benchmark's K-default study
+# (simulated data with long-tailed module sizes, clean, with batch effects and under postmortem-like RNA degradation).
+# Transcript level: 24 components at every size tested, from 2,557 to about 133,000 transcripts (the best fixed count
+# at both ends). Gene level: the best count grows with the number of genes (32 was within the study's tolerance at
+# 3,000 genes, 96-128 were best at 20,000), so the default is 32 x (genes / 3,000) ^ 0.5, snapped on the log scale to
+# COMPONENT_GRID and never below 32: 32 below 4,500 genes, 48 to 9,000, 64 to 18,000, 96 to 36,000. Choosing K by seed
+# stability (bsvae-sweep-k) did no better than a fixed count. extract-modules merges components whose eigengenes
+# correlate, so this is a number of components, not of modules.
 DEFAULT_N_COMPONENTS: Dict[str, int] = {"gene": 32, "transcript": 24}
+COMPONENT_GRID: Tuple[int, ...] = (16, 24, 32, 48, 64, 96, 128, 192, 256)
+GENE_ANCHOR_N_FEATURES: int = 3000
+GENE_SCALING_EXPONENT: float = 0.5
+
+
+def default_components(level: str, n_rows: Optional[int] = None) -> int:
+    """The default number of GMM components for ``level`` input with ``n_rows`` features (genes or transcripts,
+    the rows of the features x samples matrix). Transcript level, or an unknown size: the level's entry of
+    :data:`DEFAULT_N_COMPONENTS`. Gene level: 32 x (``n_rows`` / 3,000) ^ 0.5, the nearest count of
+    :data:`COMPONENT_GRID` on the log scale, at least 32."""
+    base = DEFAULT_N_COMPONENTS[level]
+    if level != "gene" or not n_rows or n_rows <= 0:
+        return base
+    target = base * (float(n_rows) / GENE_ANCHOR_N_FEATURES) ** GENE_SCALING_EXPONENT
+    snapped = min(COMPONENT_GRID, key=lambda c: abs(math.log(c) - math.log(target)))
+    return int(max(base, snapped))
 
 
 def feature_level(args) -> str:
@@ -111,21 +131,24 @@ def feature_level(args) -> str:
     return "transcript" if getattr(args, "tx2gene", None) else "gene"
 
 
-def default_n_modules(args) -> int:
-    """``--n-modules`` if given, else the default for the feature level (:data:`DEFAULT_N_COMPONENTS`)."""
+def default_n_modules(args, n_rows: Optional[int] = None) -> int:
+    """``--n-modules`` if given, else the default for the feature level and ``n_rows`` features
+    (:func:`default_components`)."""
     n = getattr(args, "n_modules", None)
-    return int(n) if n is not None else DEFAULT_N_COMPONENTS[feature_level(args)]
+    return int(n) if n is not None else default_components(feature_level(args), n_rows)
 
 
-def resolve_n_modules(args, logger: Optional[logging.Logger] = None) -> int:
+def resolve_n_modules(args, logger: Optional[logging.Logger] = None, n_rows: Optional[int] = None) -> int:
     """Set ``args.n_modules`` (and ``args.feature_level``) from the defaults when ``--n-modules`` was not given,
-    so the saved metadata records the count the model trained; returns it."""
+    for input with ``n_rows`` features (genes or transcripts), so the saved metadata records the count the model
+    trained; returns it."""
     level = feature_level(args)
     if getattr(args, "n_modules", None) is None:
-        args.n_modules = DEFAULT_N_COMPONENTS[level]
+        args.n_modules = default_components(level, n_rows)
         if logger is not None:
-            logger.info("--n-modules not given: training %d GMM components, the %s-level default "
-                        "(--feature-level; extract-modules merges correlated components)", args.n_modules, level)
+            size = f" for {int(n_rows):,} features" if n_rows else ""
+            logger.info("--n-modules not given: training %d GMM components, the %s-level default%s "
+                        "(--feature-level; extract-modules merges correlated components)", args.n_modules, level, size)
     args.feature_level = level
     return int(args.n_modules)
 
@@ -134,8 +157,9 @@ def add_model_args(p: argparse.ArgumentParser) -> None:
     g = p.add_argument_group("model")
     g.add_argument("--n-modules", "-K", type=int, default=None,
                    help="Number of GMM components to train; extract-modules merges components whose eigengenes "
-                        "correlate, so this is not the final module count (default: 32 for gene-level input, "
-                        "24 for transcript-level input; see --feature-level).")
+                        "correlate, so this is not the final module count (default: for gene-level input 32, growing "
+                        "with the number of genes as 32 x (genes / 3,000)^0.5 on a log grid of 16-256, e.g. 64 at "
+                        "10,000 and 96 at 20,000 genes; 24 for transcript-level input; see --feature-level).")
     g.add_argument("--feature-level", choices=sorted(DEFAULT_N_COMPONENTS), default=None,
                    help="Whether the features are genes or transcripts; sets the default --n-modules "
                         "(default: transcript when --tx2gene is given, otherwise gene).")

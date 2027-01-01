@@ -43,7 +43,7 @@ Sanity checks:
 
 ## 3. The Number Of Components
 
-`--n-modules` controls the number of Gaussian-mixture components in the prior, not the final module count: `extract-modules` merges components whose eigengenes correlate. Leave it at its default: 32 components for gene-level input and 24 for transcript-level input (`--feature-level`, or transcript when `--tx2gene` is given), the counts the benchmark's K-default study chose (see [Choosing K](hyperparameters.md#choosing-k)). `bsvae-sweep-k` can choose `K` from the data instead, by seed stability, and trains a final model with 3 × `K` components (at least 20). On the K-default simulations it did no better than the defaults and trained many more models, so it is optional:
+`--n-modules` controls the number of Gaussian-mixture components in the prior, not the final module count: `extract-modules` merges components whose eigengenes correlate. Leave it at its default: 24 components for transcript-level input, and for gene-level input 32, growing with the number of genes (32 × (genes / 3,000)^0.5 on a log grid, at least 32: 64 at 10,000 genes, 96 at 20,000; `--feature-level`, or transcript when `--tx2gene` is given), the defaults the benchmark's K-default study chose (see [Choosing K](hyperparameters.md#choosing-k)). `bsvae-sweep-k` can choose `K` from the data instead, by seed stability, and trains a final model with 3 × `K` components (at least 20). On the K-default simulations it did no better than the defaults and trained many more models, so it is optional:
 
 ```bash
 bsvae-sweep-k sweep_prod \

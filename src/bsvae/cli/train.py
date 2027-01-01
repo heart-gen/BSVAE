@@ -74,7 +74,7 @@ def main(args):
     train_loader = build_train_loader(dataset, args, gene_groups, logger)
 
     # --- Model / losses / trainer ---
-    resolve_n_modules(args, logger)
+    resolve_n_modules(args, logger, n_rows=len(feature_ids))
     model = build_model(args, n_features).to(device)
     logger.info(
         "Model: %d features, %d latent dims, %d modules | params=%d",

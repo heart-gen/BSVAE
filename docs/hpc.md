@@ -20,7 +20,7 @@ bsvae-train run1 \
 
 ## Array sweep over component counts
 
-The default component count (32 for genes, 24 for transcripts) needs no sweep; `bsvae-sweep-k` chooses `K` from the data if you want it. To compare a few fixed counts yourself, run one array task per count:
+The default component count (24 for transcripts; for genes 32, growing with the number of genes to 96 at 20,000) needs no sweep; `bsvae-sweep-k` chooses `K` from the data if you want it. To compare a few fixed counts yourself, run one array task per count:
 
 ```bash
 #!/bin/bash

@@ -5,7 +5,7 @@ This page describes the current end-to-end workflow for typical CLI users.
 ## Recommended Workflow
 
 1. Prepare a `features x samples` matrix.
-2. Train with `bsvae-train`, leaving `--n-modules` at its default: 32 Gaussian-mixture components for gene-level input, 24 for transcript-level input (`--feature-level`, or `--tx2gene`).
+2. Train with `bsvae-train`, leaving `--n-modules` at its default: 24 Gaussian-mixture components for transcript-level input (`--feature-level`, or `--tx2gene`), and for gene-level input 32, growing with the number of genes (32 × (genes / 3,000)^0.5 on a log grid, at least 32: 64 at 10,000 genes, 96 at 20,000).
 3. Optionally, run `bsvae-sweep-k` to choose `K` by seed stability; it trains a final model with 3 × `K` components (at least 20). On the benchmark's K-default simulations it did no better than the defaults.
 4. Extract networks, module assignments, and latent outputs.
 5. Use `bsvae-simulate` when you need synthetic benchmarking.
