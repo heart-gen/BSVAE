@@ -21,7 +21,10 @@ R with `WGCNA` (and `glasso` for TWN) is needed only for the comparison methods 
 
 ## Input contract (most errors start here)
 
-- **Orientation:** `features x samples`. Rows are genes or transcripts, columns are sample IDs, and the first CSV/TSV column is the feature ID. Transpose a samples x features matrix first. Loaders: `.csv`, `.tsv` (gzipped or not), `.h5`/`.hdf5`, `.h5ad` (needs `anndata`).
+- **Orientation:** BSVAE trains on `features x samples` (rows are genes or transcripts, columns are samples). What to supply depends on the format:
+  - `.csv` / `.tsv` (gzipped or not): rows are features and columns are sample IDs; the first column is the feature ID. Transpose a samples x features table before writing it.
+  - `.h5` / `.hdf5`: the matrix (key `data`, `matrix` or `X`) is read as stored, so it must be features x samples, with optional `features` and `samples` ID datasets. Transpose a samples x features matrix before writing it.
+  - `.h5ad` (needs `anndata`): keep AnnData's standard samples x features layout (`obs` = samples, `var` = features). The loader transposes `adata.X` itself and takes feature IDs from `var_names` and sample IDs from `obs_names`. Do not transpose the AnnData object first: BSVAE would then train on samples as features and can return plausible but meaningless modules.
 - **Scale:** `log2(x + 1)` of normalised expression `x`, base 2 and a pseudocount of exactly 1. The transcript-level steps undo it with `2^v - 1` to sum isoforms into genes, so `log2(x)`, another base or another pseudocount gives wrong gene totals. The benchmark used counts divided by median-of-ratios size factors; CPM and TPM run but were not benchmarked.
 - **Do not z-score the matrix.** `bsvae-train` and `bsvae-sweep-k` standardise each feature internally by default (`--no-normalize-input` turns that off). A z-scored input breaks the transcript-level steps without raising an error.
 - **Technical covariates:** remove them with `bsvae-networks regress-covariates` (it keeps each feature's mean, so the matrix stays on the log scale), or keep the matrix and pass `--covariates` to `extract-modules` and `isoform-specific`.
