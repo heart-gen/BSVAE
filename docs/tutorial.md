@@ -4,7 +4,7 @@ This tutorial walks through the current CLI workflow from data loading to post-t
 
 ## 1. Confirm The Data Layout
 
-BSVAE trains on feature profiles, not sample profiles. The main matrix must be `features x samples`.
+BSVAE trains on feature profiles, not sample profiles. The main matrix must be `features x samples`, except in `.h5ad` files, which keep AnnData's samples x features layout (see the supported formats below).
 
 - rows are feature IDs
 - columns are sample IDs
@@ -17,10 +17,9 @@ Do not standardise features before training. `bsvae-train` and `bsvae-sweep-k` z
 
 Supported formats:
 
-- `.csv` / `.csv.gz`
-- `.tsv` / `.tsv.gz`
-- `.h5` / `.hdf5`
-- `.h5ad` with optional `anndata`
+- `.csv` / `.csv.gz` and `.tsv` / `.tsv.gz`: features x samples, as above. Transpose a samples x features table before writing it.
+- `.h5` / `.hdf5`: the matrix (key `data`, `matrix` or `X`) is read as stored, so it must be features x samples; optional `features` and `samples` datasets hold the IDs. Transpose a samples x features matrix before writing it.
+- `.h5ad` with optional `anndata`: keep AnnData's standard samples x features layout (`obs` = samples, `var` = features). The loader transposes `adata.X` itself and takes feature IDs from `var_names` and sample IDs from `obs_names`. Do not transpose the AnnData object first: BSVAE would then train on samples as features and can return plausible but meaningless modules.
 
 ## 2. Run A Minimal Training Job
 
@@ -320,7 +319,7 @@ Then run steps 1 to 3 above with `--dataset $SCEN/expr/features_x_samples.tsv.gz
 
 ## 12. Common Problems
 
-- Data orientation is wrong: transpose sample-by-feature matrices before training.
+- Data orientation is wrong: transpose a samples x features CSV, TSV or HDF5 matrix before training. Leave `.h5ad` files in AnnData's samples x features layout; BSVAE transposes them itself.
 - Features were z-scored before training: pass `log2(normalised counts + 1)` and let the model standardise each feature (the default). The transcript-level steps need the log scale and give wrong gene totals on a standardised matrix without raising an error.
 - CUDA memory is tight: reduce `--batch-size` or use `--no-cuda`.
 - `gamma_knn` fails: verify `faiss-cpu` is installed (required dependency, but may be missing in some custom envs).
