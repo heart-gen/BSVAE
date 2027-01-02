@@ -264,7 +264,8 @@ def parse_args(cli_args=None):
         formatter_class=FormatterNoDuplicate,
     )
     p.add_argument("name", type=str, help="Sweep name (output subdirectory).")
-    p.add_argument("--dataset", required=True, help="Expression matrix (features × samples).")
+    p.add_argument("--dataset", required=True, help="Expression matrix: features × samples for CSV/TSV/HDF5; "
+                   ".h5ad keeps AnnData's samples × features layout (transposed on load).")
 
     # Sweep controls
     p.add_argument("--k-grid", type=str, default="8,12,16,24,32",
