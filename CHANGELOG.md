@@ -2,7 +2,7 @@
 
 Versions follow the git tags (`vX.Y.Z`). Benchmark results quoted here are simulation results; the full tables and the scripts that produce them are described in [docs/benchmarking.md](docs/benchmarking.md).
 
-## 0.5.0 - 2026-12-31
+## 0.5.0 - 2027-01-01
 
 Defaults change in this release: the number of components `bsvae-train` trains (now set by feature level), per-feature input normalisation on `bsvae-train` and `bsvae-sweep-k`, and how `bsvae-sweep-k` selects `K` and sizes its final fit (see Changed). The simulator's defaults do not change.
 
