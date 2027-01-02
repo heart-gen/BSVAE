@@ -18,7 +18,9 @@ bsvae-train run1 \
   --batch-size 256
 ```
 
-## Array sweep over module counts
+## Array sweep over component counts
+
+The default component count (24 for transcripts; for genes 32, growing with the number of genes to 96 at 20,000) needs no sweep; `bsvae-sweep-k` chooses `K` from the data if you want it. To compare a few fixed counts yourself, run one array task per count:
 
 ```bash
 #!/bin/bash
@@ -42,7 +44,7 @@ bsvae-train run_k${K} \
 #SBATCH --gres=gpu:1
 
 F=${SLURM_ARRAY_TASK_ID}
-bsvae-train fold${F} --dataset data/transcripts.tsv.gz --n-modules 36 \
+bsvae-train fold${F} --dataset data/transcripts.tsv.gz \
   --exclude-samples folds/fold_${F}.txt --tx2gene data/tx2gene.tsv
 
 bsvae-networks extract-modules --model-path results/fold${F} \

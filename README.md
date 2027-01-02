@@ -10,7 +10,7 @@ BSVAE is a PyTorch package for feature-level module discovery in omics data. The
 
 ## What The Package Provides
 
-- `bsvae-train` for training a two-phase GMM-VAE (32 Gaussian-mixture components by default for genes, 24 for transcripts)
+- `bsvae-train` for training a two-phase GMM-VAE (by default 24 Gaussian-mixture components for transcripts; for genes 32, growing with the number of genes to 96 at 20,000)
 - `bsvae-sweep-k` (optional) for selecting `K` by the stability of held-out assignments across seed replicates (or by held-out ELBO), then training the final model with 3 × `K` components
 - `bsvae-networks` for post-training network extraction, module extraction (with gene coherence and an isoform-specific residual scan at transcript level), targeted-gene tests, latent export, and latent analysis
 - `bsvae-simulate` for synthetic data generation, scenario-grid simulation, and module-recovery benchmarking
@@ -47,7 +47,7 @@ For development, use Poetry: `poetry install --with dev --extras "anndata yaml"`
 
 ## Input Data Contract
 
-Training and most downstream commands expect an expression matrix in `features x samples` orientation:
+Training and most downstream commands expect an expression matrix in `features x samples` orientation (`.h5ad` files are the exception; see the loaders below):
 
 - rows are features such as genes or transcripts
 - columns are sample IDs
@@ -60,10 +60,9 @@ Do not standardise features yourself. `bsvae-train` and `bsvae-sweep-k` z-score 
 
 Supported loaders:
 
-- `.csv` / `.csv.gz`
-- `.tsv` / `.tsv.gz`
-- `.h5` / `.hdf5`
-- `.h5ad` with optional `anndata`
+- `.csv` / `.csv.gz` and `.tsv` / `.tsv.gz`: features x samples, as above. Transpose a samples x features table before writing it.
+- `.h5` / `.hdf5`: the matrix (key `data`, `matrix` or `X`) is read as stored, so it must be features x samples; optional `features` and `samples` datasets hold the IDs. Transpose a samples x features matrix before writing it.
+- `.h5ad` with optional `anndata`: keep AnnData's standard samples x features layout (`obs` = samples, `var` = features). The loader transposes `adata.X` itself and takes feature IDs from `var_names` and sample IDs from `obs_names`. Do not transpose the AnnData object first: BSVAE would then train on samples as features and can return plausible but meaningless modules.
 
 ## CLI Entry Points
 
@@ -105,7 +104,7 @@ bsvae-train study1 \
 
 The four flags after `--dataset` change `bsvae-train` defaults that differ from the benchmarked configuration: `--epochs` 100, `--warmup-epochs` 20, `--hidden-dims` `[512,256,128]` and `--beta` 1.0. The benchmark's other settings are the defaults: per-feature input normalisation, latent dimension 32, batch size 128, learning rate 5e-4, the entropy balance loss at strength 0.1 and separation strength 0.1. See [Hyperparameters](https://bsvae.readthedocs.io/en/latest/hyperparameters.html).
 
-Recommended production flow: leave `--n-modules` at its default and let `extract-modules` merge components whose eigengenes correlate. `--n-modules` is the number of GMM components the model trains, not the final module count. Its default is 32 for gene-level input and 24 for transcript-level input (transcript level when `--tx2gene` is given, or name it with `--feature-level`). The benchmark's K-default study chose these counts on simulated data with long-tailed module sizes, clean, with batch effects and under postmortem-like RNA degradation (see [Choosing K](https://bsvae.readthedocs.io/en/latest/hyperparameters.html#choosing-k)). On those simulations, choosing `K` from the data with `bsvae-sweep-k` did no better than the fixed defaults and trained many more models, so the sweep is optional. It chooses `K` by seed stability (the default, `--stability-reps 3`; `--stability-reps 1` selects by held-out ELBO) and trains the final model with 3 × `K` components (at least 20). The selected `K` is the base of the over-clustering, not the module count.
+Recommended production flow: leave `--n-modules` at its default and let `extract-modules` merge components whose eigengenes correlate. `--n-modules` is the number of GMM components the model trains, not the final module count. Its default is 24 for transcript-level input at any size, and for gene-level input 32, growing with the number of genes (32 × (genes / 3,000)^0.5 on a log grid, at least 32: 64 at 10,000 genes, 96 at 20,000; transcript level when `--tx2gene` is given, or name it with `--feature-level`). The benchmark's K-default study chose these defaults on simulated data with long-tailed module sizes, clean, with batch effects and under postmortem-like RNA degradation, at 3,000 features and at the size of real data (about 133,000 transcripts or 20,000 genes) (see [Choosing K](https://bsvae.readthedocs.io/en/latest/hyperparameters.html#choosing-k)). On those simulations, choosing `K` from the data with `bsvae-sweep-k` did no better than the fixed defaults and trained many more models, so the sweep is optional. It chooses `K` by seed stability (the default, `--stability-reps 3`; `--stability-reps 1` selects by held-out ELBO) and trains the final model with 3 × `K` components (at least 20). The selected `K` is the base of the over-clustering, not the module count.
 
 ```bash
 bsvae-sweep-k sweep1 \
@@ -208,6 +207,7 @@ The hierarchical gene-to-isoform loss (`--hier-strength`, with `--isoform-strati
 import pandas as pd
 from sklearn.metrics import adjusted_rand_score
 
+scen = "sim/scenarios/<scenario_id>/rep_000"                     # $SCEN from step 1
 pred = pd.read_csv("results/iso1/modules/modules.csv", index_col="feature_id")["module"]
 truth = pd.read_csv(f"{scen}/truth/modules_hard.csv", index_col="feature_id")["module"]
 print(adjusted_rand_score(truth.loc[pred.index], pred))          # grey (-1) counted as its own label
@@ -329,6 +329,10 @@ Full documentation is at [bsvae.readthedocs.io](https://bsvae.readthedocs.io/):
 - [Benchmarking](https://bsvae.readthedocs.io/en/latest/benchmarking.html) and [HPC](https://bsvae.readthedocs.io/en/latest/hpc.html)
 
 The same pages are in `docs/` in this repository. Release notes are in [CHANGELOG.md](CHANGELOG.md).
+
+## Using BSVAE With AI Assistants
+
+[`skills/bsvae/SKILL.md`](skills/bsvae/SKILL.md) is an [Agent Skill](https://agentskills.io): it tells an AI coding assistant how to install BSVAE, prepare its input, run the workflow and read the outputs, including the mistakes that fail silently (a z-scored matrix, a missing pseudocount, reading `--n-modules` as the module count). Copy the `skills/bsvae` folder into the assistant's skills directory (for Claude Code, `~/.claude/skills/` or a project's `.claude/skills/`), or point the assistant to the file.
 
 ## License
 

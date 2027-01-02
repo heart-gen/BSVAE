@@ -35,7 +35,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     f = subs.add_parser("fit", help="Fit the simulator to a raw count matrix and write the report.")
     f.add_argument("--counts", required=True,
-                   help="Raw counts, features x samples: CSV/TSV/GCT (gzipped or not), HDF5 or h5ad.")
+                   help="Raw counts: features x samples for CSV/TSV/GCT (gzipped or not) and HDF5; "
+                        ".h5ad keeps AnnData's samples x features layout (transposed on load).")
     f.add_argument("--tx2gene", default=None,
                    help="Transcript-to-gene mapping (TSV/CSV). With it, transcripts are calibrated in the "
                         "nb_isoform_modules family (or summed to genes with --family nb_latent_modules).")

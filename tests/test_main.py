@@ -131,6 +131,20 @@ def test_main_default_components_by_feature_level(tmp_path):
         assert (meta["n_modules"], meta["feature_level"]) == (n, level), name
 
 
+
+def test_main_gene_default_counts_the_genes(tmp_path):
+    """The gene-level default is set from the number of rows (genes), not the samples: 4,600 genes train 48."""
+    from bsvae.utils.modelIO import load_metadata
+    df = pd.DataFrame(np.random.randn(4600, 6), index=[f"ENSG{i:011d}" for i in range(4600)],
+                      columns=[f"sample_{j}" for j in range(6)])
+    data = tmp_path / "expr.csv"
+    df.to_csv(data)
+    main(parse_args(["big_gene_run", "--dataset", str(data), "--outdir", str(tmp_path), "--epochs", "2",
+                     "--warmup-epochs", "1", "--transition-epochs", "1", "--latent-dim", "4", "--hidden-dims", "[8]",
+                     "--batch-size", "1024", "--no-cuda", "--no-eval", "--no-progress-bar"]))
+    meta = load_metadata(str(tmp_path / "big_gene_run"))
+    assert (meta["n_modules"], meta["feature_level"]) == (48, "gene")
+
 def _isoform_base_args(dataset, outdir, name="run"):
     return [
         name, "--dataset", dataset, "--outdir", outdir,

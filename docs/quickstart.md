@@ -4,7 +4,7 @@ For a longer guided workflow, see the [Tutorial](tutorial.md). For flag-by-flag 
 
 ## 1. Prepare Data
 
-Input must be an expression matrix in `features x samples` orientation.
+Input must be an expression matrix in `features x samples` orientation. The exception is `.h5ad`: keep AnnData's samples x features layout, because BSVAE transposes it on load, and do not transpose the AnnData object first. See [Confirm The Data Layout](tutorial.md#1-confirm-the-data-layout) for each format.
 
 - rows are features
 - columns are samples
@@ -19,7 +19,7 @@ bsvae-train pilot_run \
   --latent-dim 16
 ```
 
-Without `--n-modules` the model trains 32 Gaussian-mixture components on gene-level input, or 24 with `--feature-level transcript` (or `--tx2gene`).
+Without `--n-modules` the model trains 24 Gaussian-mixture components with `--feature-level transcript` (or `--tx2gene`), and on gene-level input 32, more for larger gene sets (32 × (genes / 3,000)^0.5 on a log grid, at least 32: 64 at 10,000 genes, 96 at 20,000).
 
 Expected outputs in `results/pilot_run/`:
 
@@ -29,7 +29,7 @@ Expected outputs in `results/pilot_run/`:
 
 ## 3. Optional: Choose K From The Data
 
-`--n-modules` sets the number of Gaussian-mixture components, not the final module count: post-processing in `extract-modules` merges components whose eigengenes correlate. The defaults (32 for genes, 24 for transcripts) were chosen by the benchmark's K-default study, where choosing `K` from the data did no better (see [Choosing K](hyperparameters.md#choosing-k)), so this step is optional. `bsvae-sweep-k` chooses `K` by seed stability and trains a final model with 3 × `K` components (at least 20).
+`--n-modules` sets the number of Gaussian-mixture components, not the final module count: post-processing in `extract-modules` merges components whose eigengenes correlate. The defaults (24 for transcripts; for genes 32, growing with the number of genes) were chosen by the benchmark's K-default study, where choosing `K` from the data did no better (see [Choosing K](hyperparameters.md#choosing-k)), so this step is optional. `bsvae-sweep-k` chooses `K` by seed stability and trains a final model with 3 × `K` components (at least 20).
 
 ```bash
 bsvae-sweep-k sweep_pilot \
